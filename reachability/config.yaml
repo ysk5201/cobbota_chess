@@ -1,0 +1,29 @@
+# 単位は mm と度
+board:
+  size_x: 207      # ロボットから遠ざかる方向の外寸。207と202のどちらがこの向きかは仮定
+  size_y: 202
+  thickness: 20
+  square: 22
+piece:             # 全駒をキングの寸法の円柱とみなす(最も背が高いので安全側)
+  height: 49
+  diameter: 17
+heights:           # 指先の高さ。盤の上面からの距離
+  grasp_tip: 15    # 駒をつかむ高さ(仮定)
+  carry_clearance: 10  # 運ぶキングの底と、他の駒の頭頂のすき間(仮定)
+finger:            # 片側の開き量。純正は0〜15
+  open: 15
+  hold: 8.5
+gripper_yaw: [0, 45, 90, 135]   # 指が開く向き。180度で同じ形に戻る
+
+initial_placement: {distance: 100, height: 0, lateral: 0}
+# distance: 盤の外枠からJ1軸まで / height: 盤の底面を0としたロボット底面の高さ
+# lateral: 盤の中心線からの横ずれ
+
+search:
+  distance: [70, 170, 5]     # 最小, 最大, 刻み。土台の前端がJ1軸から66mmなので70から
+  height: [-60, 160, 5]
+  lateral: [-40, 40, 20]
+  # 指先がこの全高さで届くことを求める。つかむ高さの変更や、指を約30mm延長した場合の余裕
+  tip_heights: [5, 15, 26, 45, 74, 85, 115]
+  placement_error: 10        # 設置が前後・上下・左右にこれだけずれても届く配置を選ぶ
+  min_clearance: 10          # 自己干渉・盤・台・駒とのすき間の下限
