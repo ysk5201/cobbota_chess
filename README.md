@@ -1,6 +1,7 @@
 # cobbota_chess
 
-COBOTTA でチェスを指すロボット。いまあるのは、到達性の検証と、Gazebo上で1手を指すシミュレーション。
+COBOTTA でチェスを指すロボット。いまあるのは、到達性の検証、Gazebo上で1手を指すシミュレーション、
+ブラウザで対局できる体験ページ。
 最終目標は実機。
 
 ## 到達性の検証
@@ -87,3 +88,22 @@ COBOTTA でチェスを指すロボット。いまあるのは、到達性の検
 - 対応するのは初期配置から空きマスへの1手だけ。駒を取る手と、続けて指すことは未対応。
 - 指は自作の長い指(`assets/long_finger/`、単位mmのSTL)。`simulation/move.yaml` の `finger: official` で純正に戻せる。純正では d2 と e2 のポーンを動かせない。
 - 長い指の、グリッパへの取付け部は未設計。樹脂(PLA)では20 Nで約2 mmたわむ概算なので、実機では金属か、把持力の制限を検討する。
+
+## 体験ページ
+
+`docs/` は、ブラウザの中だけで動く対局ページ。白を動かすと、ロボットが黒の駒をつかんで指し返す。
+サーバーは静的ファイルを配るだけなので、GitHub Pages でも公開できる(Settings → Pages で `/docs` を選ぶ)。
+
+```bash
+python3 -m http.server 8000 -d docs     # http://localhost:8000 を開く
+node tools/test_web.mjs 1 7 60          # 画面なしの対局で、つかみ損ねとずれを調べる(Node.js 22.7以上)
+node tools/test_page.cjs                # ブラウザ操作の確認(Playwrightが必要)
+.venv/bin/python tools/build_web.py     # モデルを作り直す(run_reachability.sh の後)
+```
+
+- 物理は MuJoCo。Gazebo版とは別の計算で、`docs/sim.js` に動作の手順、`docs/robot.js` に逆運動学と軌道がある。
+- 本物の接触計算で動かすのはロボットの手だけ。人の駒とポーンの昇格は、位置を直接動かす。
+- 駒の位置は計算値を使う(カメラは未実装)。質量、摩擦、把持力は仮の値。
+- 腕と駒の衝突は計算しない。グリッパ本体と指は計算する。
+- チェスAIは自作の簡単な探索(`docs/ai.js`)。
+- グリッパ本体は簡略形。公式の形状データはGPLなので含めていない。

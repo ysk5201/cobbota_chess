@@ -1,0 +1,63 @@
+// 体験ページの物理を画面なしで試す。使い方: node tools/test_web.mjs [対局数] [乱数の種] [1局の手数]
+import { readFileSync } from "node:fs";
+import assert from "node:assert";
+import load from "../docs/vendor/mujoco.js";
+import { Chess } from "../docs/vendor/chess.js";
+import { Arm } from "../docs/robot.js";
+import { Sim, playMove, squareXY } from "../docs/sim.js";
+
+const read = p => readFileSync(new URL(p, import.meta.url));
+const model = JSON.parse(read("../docs/models/models.json"));
+const arm = new Arm(model);
+for (const c of JSON.parse(read("ik_cases.json"))) {
+  const q = arm.ik(c.p, c.yaw);
+  c.q.forEach((v, i) => {
+    const e = Math.abs(v - q[i]);
+    assert(e < 1e-6 || (i === 5 && Math.abs(e - Math.PI) < 1e-6), `逆運動学がPython版と違う: ${c.q} ${q}`);
+  });
+}
+
+const games = +(process.argv[2] ?? 2);
+let seed = +(process.argv[3] ?? 1);
+const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+const mj = await load();
+const sim = new Sim(mj, model);
+let moves = 0, placed = 0, bad = 0, worst = 0, steps = 0, longest = 0;
+const kinds = {}, start = performance.now();
+for (let g = 0; g < games; g++) {
+  const game = new Chess();
+  sim.reset();
+  for (let ply = 0; ply < (+process.argv[4] || 40) && !game.isGameOver(); ply++) {
+    const all = game.moves({ verbose: true });
+    // 取る手や特殊な手が多く出るよう、半分はそれらから選ぶ
+    const rare = all.filter(m => m.captured || m.promotion || /[kq]/.test(m.flags));
+    const pool = rare.length && random() < 0.5 ? rare : all;
+    const move = pool[Math.floor(random() * pool.length)];
+    game.move(move);
+    const robot = move.color === "b";
+    let n = 0;
+    try {
+      playMove(sim, move, robot, r => {
+        placed++;
+        worst = Math.max(worst, r.error);
+        if (!r.ok) { bad++; console.log(`  失敗 対局${g} ${ply} ${move.san} ${r.piece.id} 誤差${r.error.toFixed(1)} 傾き${r.tilt.toFixed(0)}`); }
+      });
+      while (sim.busy && n < 60000) { sim.step(); n++; }
+    } catch (e) { bad++; console.log(`  例外 対局${g} ${ply} ${move.san}: ${e.message}`); break; }
+    assert(!sim.busy, "動作が終わらない");
+    steps += n;
+    if (robot) { moves++; longest = Math.max(longest, n * 0.002); for (const k of move.flags) kinds[k] = (kinds[k] ?? 0) + 1; }
+    // 盤上の全駒が、局面どおりのマスに立っているか
+    const seen = game.board().flat().filter(Boolean);
+    for (const c of seen) {
+      const p = sim.on(c.square), [x, y] = squareXY(c.square);
+      if (!p) { bad++; console.log("  駒がない", c.square); continue; }
+      const [px, py] = sim.position(p), off = Math.hypot(px - x, py - y) * 1e3;
+      worst = Math.max(worst, off);
+      if (off > 4 || sim.tilt(p) > 3) { bad++; console.log(`  ずれ 対局${g} ${ply} ${move.san}: ${p.id}@${c.square} ${off.toFixed(1)}mm ${sim.tilt(p).toFixed(0)}度`); sim.put(p, [x, y, 0.02]); }
+    }
+  }
+}
+const wall = (performance.now() - start) / 1e3;
+console.log(`種${process.argv[3] ?? 1}: ロボットの手 ${moves}、置いた駒 ${placed}、問題 ${bad}、最大のずれ ${worst.toFixed(2)} mm、最長の手 ${longest.toFixed(1)} 秒、種類 ${JSON.stringify(kinds)}、実時間の ${(steps * 0.002 / wall).toFixed(1)} 倍速`);
+process.exit(bad ? 1 : 0);

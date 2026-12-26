@@ -1,0 +1,71 @@
+// 体験ページをブラウザで操作して試す。使い方: node tools/test_page.cjs [スクリーンショットの保存先] [試す項目]
+const { chromium } = require("playwright"), http = require("http"), fs = require("fs"), path = require("path"), assert = require("assert");
+const root = path.join(__dirname, "../docs"), out = process.argv[2];
+const types = { html: "text/html", js: "text/javascript", wasm: "application/wasm", json: "application/json" };
+const server = http.createServer((q, r) => {
+  const f = path.join(root, q.url === "/" ? "index.html" : q.url.split("?")[0]);
+  if (!fs.existsSync(f)) { r.writeHead(404); return r.end(); }
+  r.writeHead(200, { "content-type": types[f.split(".").pop()] ?? "application/octet-stream" }); fs.createReadStream(f).pipe(r);
+}).listen(0);
+
+(async () => {
+  const url = `http://localhost:${server.address().port}/`;
+  const browser = await chromium.launch({ args: ["--use-gl=swiftshader", "--enable-webgl", "--ignore-gpu-blocklist"] });
+  const open = async (options, fen) => {
+    const context = await browser.newContext(options), page = await context.newPage(), errors = [];
+    page.on("pageerror", e => errors.push(e.message));
+    page.on("console", m => m.type() === "error" && !m.text().includes("ERR_") && errors.push(m.text()));
+    await page.addInitScript(fen => {
+      if (localStorage.getItem("cobotta-speed")) return;
+      localStorage.setItem("cobotta-speed", "5");
+      if (fen) localStorage.setItem("cobotta-pgn", `[SetUp "1"]\n[FEN "${fen}"]\n\n*`);
+    }, fen);
+    await page.goto(url);
+    await page.waitForSelector("#load", { state: "detached", timeout: 60000 });
+    // 席からの視点で、マスの画面上の位置を求めて押す
+    const press = async (s, z = 0.036) => {
+      const [x, y] = await page.evaluate(async ([s, z]) => {
+        const T = await import("three"), r = document.getElementById("view").getBoundingClientRect();
+        const c = new T.PerspectiveCamera(36, r.width / r.height, 0.02, 6), t = new T.Vector3(0, 0.03, 0.03);
+        c.up.set(0, 0, 1);
+        c.position.set(0, -0.35, 0.6).sub(t).multiplyScalar(Math.max(1, 0.9 / c.aspect)).add(t);
+        c.lookAt(t); c.updateMatrixWorld();
+        const p = new T.Vector3(("abcdefgh".indexOf(s[0]) - 3.5) * 0.022, (s[1] - 4.5) * 0.022, z).project(c);
+        return [r.left + (p.x + 1) / 2 * r.width, r.top + (1 - p.y) / 2 * r.height];
+      }, [s, z]);
+      if (options.hasTouch) await page.touchscreen.tap(x, y); else await page.mouse.click(x, y);
+    };
+    const ready = () => page.waitForFunction(() => /あなたの番|チェックされて|勝ち|引き分け/.test(document.getElementById("turn").textContent), null, { timeout: 90000 });
+    const move = async (a, b) => { await press(a); await press(b, 0.02); try { await page.waitForFunction(() => !/あなたの番|チェックされて/.test(document.getElementById("turn").textContent), null, { timeout: 5000 }); } catch { if (out) await page.screenshot({ path: `${out}/fail-${a}${b}.png` }); throw new Error(`${a}→${b} が指せない: ${await text("doing")} ${await text("moves")}`); } };
+    const text = id => page.textContent("#" + id);
+    const done = async name => { if (out) await page.screenshot({ path: `${out}/${name}.png` }); assert.deepEqual(errors, []); console.log("合格", name, await text("moves"), await text("count"), await text("error")); await context.close(); };
+    return { page, press, move, ready, text, done };
+  };
+  const desk = { viewport: { width: 1200, height: 720 } }, phone = { viewport: { width: 390, height: 780 }, hasTouch: true, colorScheme: "dark" };
+  const tests = {
+    async マウスと待った(t = open(desk)) {
+      t = await t; await t.press("e2", 0.02); assert.match(await t.text("doing"), /ポーンの行き先/); await t.press("e4", 0.02); await t.ready(); await t.move("g1", "f3"); await t.ready();
+      assert.match(await t.text("moves"), /2\.Nf3\S+/);
+      await t.page.click("#undo"); await t.ready(); assert.doesNotMatch(await t.text("moves"), /Nf3/);
+      await t.move("d2", "d4"); await t.page.waitForFunction(() => /運んで|つかんで/.test(document.getElementById("doing").textContent), null, { timeout: 60000 });
+      await t.page.click("#undo"); await t.ready(); assert.doesNotMatch(await t.text("moves"), /d4/);   // ロボットが動いている途中の待った
+      await t.page.reload(); await t.page.waitForSelector("#load", { state: "detached" }); assert.match(await t.text("moves"), /1\.e4/);
+      await t.done("desk");
+    },
+    async スマホ(t = open(phone)) {
+      t = await t; await t.move("d2", "d4"); await t.ready(); await t.press("g1"); await t.page.waitForTimeout(300);
+      assert.match(await t.text("doing"), /ナイトの行き先/);
+      assert(await t.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "横にはみ出す"); await t.done("phone");
+    },
+    async キャスリングと取る手(t = open(desk, "r3k2r/8/8/3p4/4P3/8/8/R3K2R w KQkq - 0 1")) {
+      t = await t; await t.move("e1", "g1"); await t.ready(); assert.match(await t.text("moves"), /O-O/); await t.done("castle");
+    },
+    async 昇格と詰み(t = open(desk, "7k/P7/6K1/8/8/8/8/8 w - - 0 1")) {
+      t = await t; await t.move("a7", "a8"); await t.page.waitForFunction(() => document.getElementById("turn").textContent.includes("あなたの勝ち"), null, { timeout: 30000 });
+      assert.match(await t.text("moves"), /a8=Q#/); await t.done("mate");
+    },
+  };
+  const results = await Promise.allSettled(Object.entries(tests).filter(([n]) => !process.argv[3] || n.includes(process.argv[3])).map(async ([n, f]) => { try { await f(); } catch (e) { console.log("失敗", n, e.message); throw e; } }));
+  await browser.close(); server.close();
+  process.exit(results.some(r => r.status === "rejected") ? 1 : 0);
+})();
