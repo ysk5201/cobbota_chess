@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<robot name="white_queen">
+  <material name="white_queen_0"><color rgba="0.90 0.80 0.60 1"/></material>
+  <link name="white_queen">
+    <inertial><origin xyz="0.000000 0.000000 0.015297" rpy="0 0 0"/><mass value="0.001994"/><inertia ixx="3.6827e-07" ixy="0" ixz="0" iyy="3.6827e-07" iyz="0" izz="3.4013e-08"/></inertial>
+    <visual><geometry><mesh filename="../meshes/queen.stl" scale="0.001 0.001 0.001"/></geometry><material name="white_queen_0"/></visual>
+    <collision><origin xyz="0.000000 0.000000 0.002420" rpy="0 0 0"/><geometry><cylinder radius="0.008000" length="0.004840"/></geometry></collision>
+    <collision><origin xyz="0.000000 0.000000 0.007920" rpy="0 0 0"/><geometry><cylinder radius="0.005817" length="0.006160"/></geometry></collision>
+    <collision><origin xyz="0.000000 0.000000 0.015400" rpy="0 0 0"/><geometry><cylinder radius="0.003645" length="0.008800"/></geometry></collision>
+    <collision><origin xyz="0.000000 0.000000 0.023540" rpy="0 0 0"/><geometry><cylinder radius="0.004741" length="0.007480"/></geometry></collision>
+    <collision><origin xyz="0.000000 0.000000 0.031240" rpy="0 0 0"/><geometry><cylinder radius="0.005250" length="0.007920"/></geometry></collision>
+    <collision><origin xyz="0.000000 0.000000 0.039600" rpy="0 0 0"/><geometry><cylinder radius="0.005400" length="0.008800"/></geometry></collision>
+  </link>
+</robot>

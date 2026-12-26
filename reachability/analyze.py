@@ -13,7 +13,7 @@ import yaml
 warnings.filterwarnings("ignore", category=DeprecationWarning)   # pycollada内部の警告
 
 from cobotta import ROOT, Cobotta                                 # noqa: E402
-from scene import FILES, SQUARES, Placement, Scene, neighbour_diameter  # noqa: E402
+from scene import FILES, SQUARES, Placement, Scene  # noqa: E402
 
 STATES = {"grasp": "つかむ高さ", "carry": "運ぶ高さ"}
 OUT = ROOT / "results"
@@ -142,20 +142,6 @@ def margin_map(margin, cfg):
     return "\n".join(lines)
 
 
-def neighbour_table(scene, cfg):
-    narrow = cfg["piece"]["diameter"] / 2 + 1
-    heights = (25, 35, cfg["piece"]["height"])
-    lines = ["| 指先の高さ | 指の開き(片側) | " + " | ".join(f"隣の駒の高さ {h}" for h in heights) + " |", "|---" * 5 + "|"]
-    for tip in (5, 15, 26, 35):
-        for op in (cfg["finger"]["open"], narrow):
-            cells = []
-            for h in heights:
-                d = max(neighbour_diameter(scene.robot, scene, tip / 1e3, op / 1e3, y, h / 1e3) for y in scene.yaws) * 1e3
-                cells.append("不可" if d == 0 else "可" if d >= cfg["piece"]["diameter"] else f"直径{d:.0f}まで")
-            lines.append(f"| {tip} | {op:g} | " + " | ".join(cells) + " |")
-    return "\n".join(lines)
-
-
 def write_csv(path, results):
     with open(path, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
@@ -247,11 +233,7 @@ def main():
                    f"全高さ・設置誤差込みで {margin[flat]:.1f} 度。")
     out += ["## 3. 配置ごとの関節余裕",
             f"横ずれ0、指先 {lo_hi} mm の全高さ・全マス・設置誤差±{err} mm での最小値(度)。×は届かないマスが出る配置。干渉はこの表に含まない。",
-            margin_map(margin, cfg),
-            "## 4. 参考: 隣の駒とグリッパ",
-            "上の合否には含まない。周囲8マスすべてに駒があるとき、純正グリッパが触れずに降りられる駒の太さ(mm)。"
-            "指の向きは4方向のうち最も有利なもの。「可」は直径17 mmの円柱でも当たらない、「不可」はどんなに細くても当たる。"
-            "駒が指先より低ければ当たらない。", neighbour_table(scene, cfg)]
+            margin_map(margin, cfg)]
     (OUT / "report.md").write_text("\n\n".join(out) + "\n", encoding="utf-8")
     write_csv(OUT / "reachability.csv", results)
     (OUT / "placement.json").write_text(json.dumps(

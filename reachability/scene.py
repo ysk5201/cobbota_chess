@@ -7,7 +7,7 @@ from dataclasses import dataclass
 import coal
 import numpy as np
 
-from cobotta import ARM_LINKS, CONNECTED, GRIPPER_LINKS, LINKS, box, distance
+from cobotta import ARM_LINKS, CONNECTED, LINKS, box, distance
 
 FILES = "abcdefgh"
 SQUARES = [f + str(r) for r in range(1, 9) for f in FILES]
@@ -121,20 +121,3 @@ class Scene:
         t = np.stack([self.targets(pl, h) for h in tip_heights])
         m = self.robot.limit_margin(self.robot.ik(t, 0.0)).min(-1)
         return np.degrees(np.nan_to_num(m, nan=-np.pi).max(-1))
-
-
-def neighbour_diameter(robot, scene, tip_h, finger, yaw, height):
-    """周囲8マスに高さheightの駒があるとき、純正グリッパに触れない最大の直径[m]。0なら細さによらず当たる。"""
-    f = robot.fk(np.zeros(6), finger)
-    c, s = np.cos(yaw), np.sin(yaw)
-    down = np.array([[c, s, 0], [s, -c, 0], [0, 0, -1.0]])
-    parts = []
-    for n in GRIPPER_LINKS:
-        rel = f["gripper_base"].inverse() * f[n]
-        parts.append((robot.shapes[n], coal.Transform3s(
-            down @ rel.rotation, down @ rel.act(robot.offsets[n]) + [0, 0, tip_h + robot.tip])))
-    thin = 1e-4                                               # 駒の軸を細い棒で表し、その距離を半径とみなす
-    gaps = [distance(p, (coal.Cylinder(thin, height), coal.Transform3s(
-                np.eye(3), np.array([dx * scene.sq, dy * scene.sq, height / 2]))))
-            for p in parts for dx in (-1, 0, 1) for dy in (-1, 0, 1) if dx or dy]
-    return 2 * (min(gaps) + thin) if min(gaps) > 0 else 0.0

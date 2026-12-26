@@ -1,0 +1,13 @@
+<?xml version="1.0"?>
+<robot name="board">
+  <material name="board_0"><color rgba="0.32 0.17 0.09 1"/></material>
+  <material name="board_1"><color rgba="0.45 0.26 0.14 1"/></material>
+  <material name="board_2"><color rgba="0.88 0.74 0.52 1"/></material>
+  <link name="board">
+    <inertial><origin xyz="0.000000 0.000000 0.010000" rpy="0 0 0"/><mass value="0.250000"/><inertia ixx="8.5842e-04" ixy="0" ixz="0" iyy="9.0102e-04" iyz="0" izz="1.7428e-03"/></inertial>
+    <visual><geometry><mesh filename="../meshes/board_body.stl" scale="0.001 0.001 0.001"/></geometry><material name="board_0"/></visual>
+    <visual><geometry><mesh filename="../meshes/board_dark.stl" scale="0.001 0.001 0.001"/></geometry><material name="board_1"/></visual>
+    <visual><geometry><mesh filename="../meshes/board_light.stl" scale="0.001 0.001 0.001"/></geometry><material name="board_2"/></visual>
+    <collision><origin xyz="0.000000 0.000000 0.010000" rpy="0 0 0"/><geometry><box size="0.207000 0.202000 0.020000"/></geometry></collision>
+  </link>
+</robot>

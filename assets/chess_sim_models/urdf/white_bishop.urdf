@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<robot name="white_bishop">
+  <material name="white_bishop_0"><color rgba="0.90 0.80 0.60 1"/></material>
+  <link name="white_bishop">
+    <inertial><origin xyz="-0.000014 -0.000000 0.011226" rpy="0 0 0"/><mass value="0.001241"/><inertia ixx="1.3496e-07" ixy="0" ixz="0" iyy="1.3495e-07" iyz="0" izz="1.7602e-08"/></inertial>
+    <visual><geometry><mesh filename="../meshes/bishop.stl" scale="0.001 0.001 0.001"/></geometry><material name="white_bishop_0"/></visual>
+    <collision><origin xyz="0.000000 0.000000 0.001980" rpy="0 0 0"/><geometry><cylinder radius="0.007250" length="0.003960"/></geometry></collision>
+    <collision><origin xyz="0.000000 0.000000 0.006480" rpy="0 0 0"/><geometry><cylinder radius="0.005261" length="0.005040"/></geometry></collision>
+    <collision><origin xyz="0.000000 0.000000 0.012600" rpy="0 0 0"/><geometry><cylinder radius="0.003212" length="0.007200"/></geometry></collision>
+    <collision><origin xyz="0.000000 0.000000 0.019260" rpy="0 0 0"/><geometry><cylinder radius="0.004550" length="0.006120"/></geometry></collision>
+    <collision><origin xyz="0.000000 0.000000 0.025560" rpy="0 0 0"/><geometry><cylinder radius="0.004550" length="0.006480"/></geometry></collision>
+    <collision><origin xyz="0.000000 0.000000 0.032400" rpy="0 0 0"/><geometry><cylinder radius="0.003780" length="0.007200"/></geometry></collision>
+  </link>
+</robot>

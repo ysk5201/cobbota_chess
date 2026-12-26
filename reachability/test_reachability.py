@@ -6,7 +6,8 @@ import pinocchio as pin
 import yaml
 
 from cobotta import ARM_JOINTS, Cobotta, GRIPPER_DIR, GRIPPER_LINKS, wrap
-from scene import Placement, Scene
+from gripping import Kit
+from scene import SQUARES, Placement, Scene
 
 CFG = yaml.safe_load((Path(__file__).parent / "config.yaml").read_text())
 
@@ -129,6 +130,28 @@ class Collision(unittest.TestCase):
         body = self.robot.meshes[GRIPPER_LINKS[0]].bounds[1, 2]
         self.assertAlmostEqual(self.robot.tip - body, 0.0248, places=3)
         self.assertTrue(GRIPPER_DIR.exists())
+
+
+class Gripping(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.kit = Kit(CFG)
+
+    def test_piece_frame_matches_scene(self):
+        """モデルの座標から読んだ初期位置が、到達性の計算で使うマスの中心と一致する。"""
+        xy = Scene(self.kit.robot, CFG).xy
+        for square, (_, at, _) in self.kit.initial.items():
+            np.testing.assert_allclose(at, xy[SQUARES.index(square)], atol=1e-9)
+
+    def test_lone_king_stops_at_gripper_body(self):
+        case = ("king", self.kit.piece("king", (0, 0)), [])
+        self.assertEqual(self.kit.lowest_tip(case), 25)       # 49 - 24.8 を1mm単位に切り上げ
+
+    def test_custom_finger_detects_neighbours(self):
+        case = self.kit.crowded_case("king")
+        # 盤上10mmより上のキングは半径5.6mm。内側は7.6以上、外側は14.4以下なので、0.5mm刻みで8.0〜14.0
+        self.assertAlmostEqual(self.kit.custom_thickness(case, 6, [0.0]), 6.0)
+        self.assertGreater(self.kit.custom_thickness(case, 6, [np.pi / 4]), 6.0)
 
 
 if __name__ == "__main__":
