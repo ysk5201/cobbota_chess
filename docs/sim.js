@@ -5,6 +5,7 @@ import { Arm, chooseGrip } from "./robot.js";
 export const SQ = 0.022, TOP = 0.02;
 const NAMES = { k: "king", q: "queen", b: "bishop", n: "knight", r: "rook", p: "pawn" };
 const LABEL = { king: "キング", queen: "クイーン", bishop: "ビショップ", knight: "ナイト", rook: "ルーク", pawn: "ポーン" };
+const CLOSE = 0.3;            // 指を開閉する時間(秒)
 const HOME = [0.19, 0, 0.19], CLEAR = 0.010, HOLD_Z = { knight: 0.0125 }, SPEED = 0.6;
 const f = v => v.map(x => +x.toFixed(9)).join(" ");
 
@@ -32,8 +33,10 @@ function buildXML(model, pieces, baseY) {
   return `<mujoco><compiler angle="degree" autolimits="true"/>
   <option timestep="0.002" integrator="implicitfast" cone="elliptic" impratio="10"><flag sleep="enable"/></option>
   <size memory="64M"/>
-  <default><default class="piece"><geom friction="0.8 0.002 0.0001" condim="4" solref="0.006 1"/></default>
-  <default class="finger"><geom friction="1 0.005 0.0001" condim="4" solref="0.006 1"/></default></default>
+  <!-- 駒は約1 gと軽く、既定の柔らかい接触では6 Nで指が1.6 mmめり込む。硬くして実物に近づける(0.2 mm)。
+       これ以上硬くすると計算が不安定になり、駒が跳ねる -->
+  <default><default class="piece"><geom friction="0.8 0.002 0.0001" condim="4" solref="0.004 1" solimp="0.99 0.999 0.0005"/></default>
+  <default class="finger"><geom friction="1 0.005 0.0001" condim="4" solref="0.004 1" solimp="0.99 0.999 0.0005"/></default></default>
   <worldbody>
     <geom name="table" type="plane" size="1 1 0.1"/>
     <geom name="board" type="box" size="0.1035 0.101 0.01" pos="0 0 0.01" friction="0.8"/>
@@ -177,7 +180,7 @@ export class Sim {
       this.tip = goal; this.yaw = yaw; this.last = path.end[5];
       steps.push({ label, path, time: path.time + 0.12 });
     };
-    const grip = (label, open) => steps.push({ label, open, time: 0.45 });
+    const grip = (label, open) => steps.push({ label, open, time: CLOSE + 0.15 });
     grip("指を開いています", a.open);
     go(`${note}の上へ動いています`, at(from, over));
     go(`${note}に手を下ろしています`, at(from, hold), SPEED * 0.6);
@@ -231,7 +234,10 @@ export class Sim {
       if (!this.steps) { this.steps = this.queue[0].start(); this.t = 0; }
       const s = this.steps[0];
       if (s.path) s.path.at(this.t).forEach((v, i) => { this.d.ctrl[i] = v; });
-      if (s.open !== undefined) this.d.ctrl[6] = s.open;
+      if (s.open !== undefined) {                               // 指は一気に閉じず、少しずつ動かす
+        if (this.t === 0) this.wasOpen = this.d.ctrl[6];
+        this.d.ctrl[6] = this.wasOpen + (s.open - this.wasOpen) * Math.min(1, this.t / CLOSE);
+      }
       this.t += dt;
       if (this.t >= s.time) {
         this.steps.shift();

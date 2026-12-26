@@ -23,6 +23,18 @@ const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
 const mj = await load();
 const sim = new Sim(mj, model);
 let moves = 0, placed = 0, bad = 0, worst = 0, steps = 0, longest = 0;
+let deepest = 0;
+const fingers = new Set(sim.links.slice(7)), owner = new Map(sim.pieces.map(p => [p.body, p.type])), deep = {};
+// 指と駒のめり込み(mm)を記録する
+const probe = () => {
+  const all = sim.d.contact;
+  for (let i = 0; i < sim.d.ncon; i++) {
+    const c = all.get(i), a = sim.m.geom_bodyid[c.geom1], b = sim.m.geom_bodyid[c.geom2], type = owner.get(fingers.has(a) ? b : a);
+    if (type && (fingers.has(a) || fingers.has(b))) { deep[type] = Math.max(deep[type] ?? 0, -c.dist * 1e3); deepest = Math.max(deepest, deep[type]); }
+    c.delete?.();
+  }
+  all.delete?.();
+};
 const kinds = {}, start = performance.now();
 for (let g = 0; g < games; g++) {
   const game = new Chess();
@@ -42,7 +54,7 @@ for (let g = 0; g < games; g++) {
         worst = Math.max(worst, r.error);
         if (!r.ok) { bad++; console.log(`  失敗 対局${g} ${ply} ${move.san} ${r.piece.id} 誤差${r.error.toFixed(1)} 傾き${r.tilt.toFixed(0)}`); }
       });
-      while (sim.busy && n < 60000) { sim.step(); n++; }
+      while (sim.busy && n < 60000) { sim.step(); if (robot && ++n % 50 === 0) probe(); else if (!robot) n++; }
     } catch (e) { bad++; console.log(`  例外 対局${g} ${ply} ${move.san}: ${e.message}`); break; }
     assert(!sim.busy, "動作が終わらない");
     steps += n;
@@ -58,6 +70,7 @@ for (let g = 0; g < games; g++) {
     }
   }
 }
+if (deepest > 0.3) { bad++; console.log("  指が駒にめり込んでいる", deep); }
 const wall = (performance.now() - start) / 1e3;
-console.log(`種${process.argv[3] ?? 1}: ロボットの手 ${moves}、置いた駒 ${placed}、問題 ${bad}、最大のずれ ${worst.toFixed(2)} mm、最長の手 ${longest.toFixed(1)} 秒、種類 ${JSON.stringify(kinds)}、実時間の ${(steps * 0.002 / wall).toFixed(1)} 倍速`);
+console.log(`種${process.argv[3] ?? 1}: ロボットの手 ${moves}、置いた駒 ${placed}、問題 ${bad}、最大のずれ ${worst.toFixed(2)} mm、指のめり込み ${deepest.toFixed(2)} mm、最長の手 ${longest.toFixed(1)} 秒、種類 ${JSON.stringify(kinds)}、実時間の ${(steps * 0.002 / wall).toFixed(1)} 倍速`);
 process.exit(bad ? 1 : 0);
