@@ -15,11 +15,12 @@ import yaml
 warnings.filterwarnings("ignore", category=DeprecationWarning)
 
 from cobotta import GRIPPER_LINKS, ROOT, Cobotta, box, to_coal  # noqa: E402
+from scene import Placement, Scene                               # noqa: E402
 
 MODELS = ROOT / "assets/chess_sim_models"
 PIECES = ["king", "queen", "bishop", "knight", "rook", "pawn"]
 AROUND = [(a, b) for a in (-1, 0, 1) for b in (-1, 0, 1) if a or b]
-_kit = None
+_kit = _long = None
 
 
 def rot_z(a):
@@ -32,8 +33,8 @@ def hit(a, b):
 
 
 class Kit:
-    def __init__(self, cfg):
-        self.robot, self.cfg = Cobotta(), cfg
+    def __init__(self, cfg, finger="official"):
+        self.robot, self.cfg = Cobotta(finger), cfg
         self.sq = cfg["board"]["square"] / 1e3
         self.height, self.shape = {}, {}
         for name in PIECES:
@@ -112,8 +113,8 @@ class Kit:
 
 
 def init(cfg):
-    global _kit
-    _kit = Kit(cfg)
+    global _kit, _long
+    _kit, _long = Kit(cfg), Kit(cfg, "long")
 
 
 def make_case(key):
@@ -128,7 +129,9 @@ def make_case(key):
 def job(args):
     key, width = args
     case = make_case(key)
-    return _kit.lowest_tip(case) if width is None else _kit.custom_thickness(case, width)
+    if width in (None, "long"):
+        return (_long if width else _kit).lowest_tip(case)
+    return _kit.custom_thickness(case, width)
 
 
 def main():
@@ -138,9 +141,9 @@ def main():
     # 初期配置は左右・白黒で鏡像なので、白の16駒を調べれば足りる
     white = [f + r for r in "12" for f in "abcdefgh"]
     keys = [("initial", s) for s in white] + [(k, n) for k in ("crowded", "alone") for n in PIECES]
-    jobs = [(k, w) for k in keys for w in [None, *g["custom_width"]] if w is None or k[0] != "alone"]
+    jobs = [(k, w) for k in keys for w in [None, "long", *g["custom_width"]] if w in (None, "long") or k[0] != "alone"]
     knights = [(k, n) for k in ("knights_white", "knights_black") for n in PIECES]
-    jobs += [(k, w) for k in knights for w in g["custom_width"]]
+    jobs += [(k, w) for k in knights for w in ["long", *g["custom_width"]]]
     with ProcessPoolExecutor(4, initializer=init, initargs=(cfg,)) as pool:
         res = dict(zip(jobs, pool.map(job, jobs)))
 
@@ -163,6 +166,15 @@ def main():
     body = _kit.robot.meshes["gripper_base"].bounds[1, 2]
     reach = (_kit.robot.tip - body) * 1e3
     need = max(h.values()) + 2 - g["custom_tip"]
+    longs = ["| 駒 | 初期配置 | 周囲8マスがキング | 周囲8マスがナイト |", "|---|---|---|---|"]
+    for n in PIECES:
+        worst = [max(res[k, "long"] for k in keys + knights if k[0].startswith(kind)
+                     and (_kit.initial[k[1]][0] if kind == "initial" else k[1]) == n) for kind in ("initial", "crowded", "knights")]
+        longs.append(f"| {n} | " + " | ".join(f"{'○' if v <= g['custom_tip'] else '×'} {v}" for v in worst) + " |")
+    place = json.loads((ROOT / "results/placement.json").read_text())["recommended"]
+    pick = dict(cfg, heights=dict(cfg["heights"], grasp_tip=g["custom_tip"]))
+    reach_ok = Scene(_long.robot, pick).evaluate(Placement(**place))
+    counts = {k: sum(r["ok"] and r["yaws"] == len(cfg["gripper_yaw"]) for r in v) for k, v in reach_ok.items()}
     out = ["# 駒が並んだ盤でつかめるか", "`./run_reachability.sh` が自動生成。単位は mm。",
            "## 純正グリッパ",
            "何にも触れずに下りられる最低の指先高さ(盤の上面から)。重なりは駒の頂上から指先までの長さ。"
@@ -172,7 +184,10 @@ def main():
            f"指先を盤上 {g['custom_tip']} mm まで下ろすとき、全駒で使える指(直方体)の片側の厚さの上限。駒との間に{g['custom_gap']} mmのすき間を残す。15 mmまで調べた。", "\n".join(custom),
            "指は盤の対角方向に開くと、隣の駒の間に入りやすい。",
            f"必要な指の長さ: グリッパ本体から {need:.0f} mm 以上(純正は {reach:.1f} mm、差 {need - reach:.0f} mm)。"
-           "本体がキングの頭の2 mm上に収まる長さ。"]
+           "本体がキングの頭の2 mm上に収まる長さ。",
+           "## 作った長い指(`assets/long_finger/`)",
+           f"触れずに下りられる最低の指先高さ。狙いの {g['custom_tip']} mm 以下なら○。", "\n".join(longs),
+           f"推奨配置での到達性: つかむ高さ(指先 {g['custom_tip']} mm){counts['grasp']}/64、運ぶ高さ {counts['carry']}/64。"]
     (ROOT / "results").mkdir(exist_ok=True)
     (ROOT / "results/gripping.md").write_text("\n\n".join(out) + "\n", encoding="utf-8")
     print("\n\n".join(out))

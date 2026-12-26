@@ -14,6 +14,7 @@ import trimesh
 ROOT = Path(__file__).resolve().parent.parent
 ARM_DIR = ROOT / "third_party/denso_robot_ros2/denso_robot_descriptions/robots/cobotta"
 GRIPPER_DIR = ROOT / "third_party/denso_cobotta_ros/denso_cobotta_descriptions/cobotta_description"
+LONG_FINGER = ROOT / "assets/long_finger"
 XACRO = "{http://www.ros.org/wiki/xacro}"
 
 ARM_JOINTS = [f"joint_{i}" for i in range(1, 7)]
@@ -28,8 +29,8 @@ CONNECTED = {frozenset(p) for p in zip(ARM_LINKS, ARM_LINKS[1:])} | {
         ("left_finger", "right_finger")]}
 
 
-def merged_urdf():
-    """ROS 2版のアームとROS 1版のグリッパを、公式の取付け(J6に恒等変換)で結合する。"""
+def merged_urdf(finger="official"):
+    """ROS 2版のアームとROS 1版のグリッパを、公式の取付け(J6に恒等変換)で結合する。finger="long"で自作の指に替える。"""
     text = (ARM_DIR / "urdf/denso_robot_kinematics.xacro").read_text()
     text = text.replace("$(arg namespace)", "")
     text = re.sub(r'file:///[^"]*/meshes/', f"{ARM_DIR}/meshes/", text)
@@ -38,6 +39,11 @@ def merged_urdf():
     text = (GRIPPER_DIR / "parallel.urdf.xacro").read_text()
     text = text.replace("package://denso_cobotta_descriptions/cobotta_description", str(GRIPPER_DIR))
     robot.extend(e for e in ET.fromstring(text) if e.tag in ("link", "joint"))
+    if finger == "long":
+        for name in GRIPPER_LINKS[1:]:
+            for mesh in robot.find(f"link[@name='{name}']").iter("mesh"):
+                mesh.set("filename", str(LONG_FINGER / f"{name}.stl"))
+                mesh.set("scale", "0.001 0.001 0.001")
     return ET.tostring(robot, encoding="unicode")
 
 
@@ -45,8 +51,9 @@ def xyz(origin):
     return np.array(origin.get("xyz").split(), float)
 
 
-def load_mesh(path):
-    return trimesh.load(path).to_geometry()
+def load_mesh(path, scale=1.0):
+    mesh = trimesh.load_mesh(path) if str(path).endswith(".stl") else trimesh.load(path).to_geometry()
+    return mesh.apply_scale(scale)
 
 
 def to_coal(mesh):
@@ -63,8 +70,8 @@ def to_coal(mesh):
 
 
 class Cobotta:
-    def __init__(self):
-        urdf = merged_urdf()
+    def __init__(self, finger="official"):
+        urdf = merged_urdf(finger)
         self.model = pin.buildModelFromXML(urdf)
         self.data = self.model.createData()
         root = ET.fromstring(urdf)
@@ -74,7 +81,8 @@ class Cobotta:
             if col is None:
                 continue
             name = link.get("name")
-            self.meshes[name] = load_mesh(col.find("geometry/mesh").get("filename"))
+            self.meshes[name] = load_mesh(
+                col.find("geometry/mesh").get("filename"), float(col.find("geometry/mesh").get("scale", "1").split()[0]))
             self.shapes[name] = to_coal(self.meshes[name])
             self.offsets[name] = xyz(col.find("origin"))
         self.frame = {n: self.model.getFrameId(n) for n in LINKS}

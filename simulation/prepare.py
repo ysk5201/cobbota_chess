@@ -17,7 +17,7 @@ import yaml
 warnings.filterwarnings("ignore", category=DeprecationWarning)
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "reachability"))
-from cobotta import ARM_JOINTS, GRIPPER_DIR, ROOT, Cobotta, load_mesh, merged_urdf  # noqa: E402
+from cobotta import ARM_JOINTS, GRIPPER_DIR, LONG_FINGER, ROOT, Cobotta, load_mesh, merged_urdf  # noqa: E402
 from gripping import MODELS, Kit, hit                                       # noqa: E402
 from scene import SQUARES, Placement, Scene                       # noqa: E402
 
@@ -52,7 +52,8 @@ def official_masses():
 
 
 def make_robot(cfg, base):
-    robot = ET.fromstring(merged_urdf())
+    long = cfg["finger"] == "long"
+    robot = ET.fromstring(merged_urdf(cfg["finger"]))
     links = {e.get("name"): e for e in robot.findall("link")}
     for name, (m, r, h, xyz) in official_masses().items():
         cylinder_inertia(links[name], m, r, h, xyz)
@@ -62,16 +63,18 @@ def make_robot(cfg, base):
         cylinder_inertia(links[name], 0.01, 0.01, 0.024, f"0 {side*0.005} -0.012")
         # つかむ面は直方体にして接触計算を安定させ、残りは実形状の凸包を0.5 mm外へずらして重ねる
         col = links[name].find("collision")
-        hull = load_mesh(GRIPPER_DIR / f"{name}.dae").convex_hull
+        hull = (load_mesh(LONG_FINGER / f"{name}.stl", 1e-3) if long
+                else load_mesh(GRIPPER_DIR / f"{name}.dae")).convex_hull
         hull.export(BUILD / f"{name}_hull.stl")
         outer = copy.deepcopy(col)
         outer.find("origin").set("xyz", f"0 {side*0.0005} -0.06")
+        outer.find("geometry/mesh").set("scale", "1 1 1")
         outer.find("geometry/mesh").set("filename", str(BUILD / f"{name}_hull.stl"))
         links[name].append(outer)
-        col.find("origin").set("xyz", f"0 {side*0.002} -0.0115")
+        col.find("origin").set("xyz", f"0 {side*0.002} {-0.0035 if long else -0.0115}")
         geo = col.find("geometry")
         geo.clear()
-        sub(geo, "box", size="0.018 0.004 0.021")
+        sub(geo, "box", size="0.008 0.004 0.040" if long else "0.018 0.004 0.021")
         g = sub(robot, "gazebo", reference=name)
         sub(g, "mu1", "1.0")
         sub(g, "mu2", "1.0")
@@ -121,7 +124,7 @@ def make_world():
 
 def check_gripper(cfg, rcfg):
     """実際の指と駒の形で、元のマスと置くマスに下ろすときに何にも触れないことを確かめる。初期配置だけに対応。"""
-    kit = Kit(rcfg)
+    kit = Kit(rcfg, cfg["finger"])
     name, at, turn = kit.initial[cfg["from"]]
     others = [kit.piece(n, xy, a) for s, (n, xy, a) in kit.initial.items() if s != cfg["from"]]
     if cfg["to"] in kit.initial:
@@ -173,7 +176,8 @@ def main():
     BUILD.mkdir(exist_ok=True)
     if not args.unchecked:
         check_gripper(cfg, rcfg)
-    robot, scene = Cobotta(), Scene(Cobotta(), rcfg)
+    robot = Cobotta(cfg["finger"])
+    scene = Scene(robot, rcfg)
     base = scene.base(Placement(**place))                     # 盤座標(x: 1→8, y: h→a, 上面が0)
     world = [-base[1], base[0], base[2] + scene.th]           # 世界座標
 
