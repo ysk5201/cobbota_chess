@@ -1,0 +1,37 @@
+# 単位は mm と度
+board:
+  size_x: 202      # ロボットから遠ざかる方向(ランク1→8)の外寸
+  size_y: 207      # 列方向(a→h)の外寸
+  thickness: 20
+  square: 22
+piece:             # 全駒をキングの寸法の円柱とみなす(最も背が高いので安全側)
+  height: 49
+  diameter: 17
+heights:           # 指先の高さ。盤の上面からの距離
+  grasp_tip: 15    # 駒をつかむ高さ(仮定)
+  carry_clearance: 10  # 運ぶキングの底と、他の駒の頭頂のすき間(仮定)
+finger:            # 片側の開き量。純正は0〜15
+  open: 15
+  hold: 8.5
+gripper_yaw: [0, 45, 90, 135]   # 指が開く向き。180度で同じ形に戻る
+
+initial_placement: {distance: 100, height: 0, lateral: 0}
+# distance: 盤の外枠からJ1軸まで / height: 盤の底面を0としたロボット底面の高さ
+# lateral: 盤の中心線からの横ずれ
+
+search:
+  distance: [70, 170, 5]     # 最小, 最大, 刻み。土台の前端がJ1軸から66mmなので70から
+  height: [-60, 160, 5]
+  lateral: [-40, 40, 20]
+  # 指先がこの全高さで届くことを求める。つかむ高さの変更や、指を約30mm延長した場合の余裕
+  tip_heights: [5, 15, 26, 45, 74, 85, 115]
+  placement_error: 10        # 設置が前後・上下・左右にこれだけずれても届く配置を選ぶ
+  min_clearance: 10          # 自己干渉・盤・台・駒とのすき間の下限
+
+gripping:                    # 隣の駒とグリッパの干渉(gripping.py)
+  min_overlap: 10            # 指先が駒の頂上からこれだけ下に入れば「つかめる」とみなす(仮定)
+  opening: [2, 15, 1]        # 片側の開き量
+  yaw_step: 22.5
+  custom_tip: 10             # 自作の指で狙う指先の高さ(仮定)
+  custom_gap: 2              # 自作の指と駒の間に残すすき間(仮定)
+  custom_width: [6, 10, 14, 18, 22]  # 自作の指の幅(開く向きと直交する寸法)

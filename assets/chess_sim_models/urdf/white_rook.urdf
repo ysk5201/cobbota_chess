@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<robot name="white_rook">
+  <material name="white_rook_0"><color rgba="0.90 0.80 0.60 1"/></material>
+  <link name="white_rook">
+    <inertial><origin xyz="0.000000 0.000000 0.012033" rpy="0 0 0"/><mass value="0.001467"/><inertia ixx="1.2883e-07" ixy="0" ixz="0" iyy="1.2883e-07" iyz="0" izz="2.2755e-08"/></inertial>
+    <visual><geometry><mesh filename="../meshes/rook.stl" scale="0.001 0.001 0.001"/></geometry><material name="white_rook_0"/></visual>
+    <collision><origin xyz="0.000000 0.000000 0.001568" rpy="0 0 0"/><geometry><cylinder radius="0.007250" length="0.003135"/></geometry></collision>
+    <collision><origin xyz="0.000000 0.000000 0.005130" rpy="0 0 0"/><geometry><cylinder radius="0.005612" length="0.003990"/></geometry></collision>
+    <collision><origin xyz="0.000000 0.000000 0.009975" rpy="0 0 0"/><geometry><cylinder radius="0.004154" length="0.005700"/></geometry></collision>
+    <collision><origin xyz="0.000000 0.000000 0.015247" rpy="0 0 0"/><geometry><cylinder radius="0.003968" length="0.004845"/></geometry></collision>
+    <collision><origin xyz="0.000000 0.000000 0.020235" rpy="0 0 0"/><geometry><cylinder radius="0.005400" length="0.005130"/></geometry></collision>
+    <collision><origin xyz="0.000000 0.000000 0.025650" rpy="0 0 0"/><geometry><cylinder radius="0.005400" length="0.005700"/></geometry></collision>
+  </link>
+</robot>

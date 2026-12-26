@@ -1,0 +1,103 @@
+{
+ "ok": true,
+ "piece": "white_pawn_e",
+ "to": "e4",
+ "position_error_mm": 0.03,
+ "final_tilt_deg": 0.0,
+ "max_lift_mm": 59.0,
+ "largest_shift_of_other_piece_mm": 0.0,
+ "fallen": [],
+ "largest_joint_error_deg": 0.0,
+ "steps": [
+  {
+   "step": "指を開く",
+   "piece_mm": [
+    11.0,
+    -55.0,
+    20.0
+   ],
+   "tilt_deg": 0.0
+  },
+  {
+   "step": "駒の上へ",
+   "piece_mm": [
+    11.0,
+    -55.0,
+    20.0
+   ],
+   "tilt_deg": 0.0
+  },
+  {
+   "step": "下ろす",
+   "piece_mm": [
+    11.0,
+    -55.0,
+    20.0
+   ],
+   "tilt_deg": 0.0
+  },
+  {
+   "step": "つかむ",
+   "piece_mm": [
+    11.0,
+    -55.0,
+    20.0
+   ],
+   "tilt_deg": 0.01
+  },
+  {
+   "step": "持ち上げる",
+   "piece_mm": [
+    11.08,
+    -54.92,
+    79.0
+   ],
+   "tilt_deg": 0.0
+  },
+  {
+   "step": "運ぶ",
+   "piece_mm": [
+    11.01,
+    -10.98,
+    79.0
+   ],
+   "tilt_deg": 0.0
+  },
+  {
+   "step": "置く",
+   "piece_mm": [
+    11.31,
+    -10.68,
+    20.5
+   ],
+   "tilt_deg": 0.0
+  },
+  {
+   "step": "放す",
+   "piece_mm": [
+    10.97,
+    -11.01,
+    20.0
+   ],
+   "tilt_deg": 0.0
+  },
+  {
+   "step": "離れる",
+   "piece_mm": [
+    10.97,
+    -11.01,
+    20.0
+   ],
+   "tilt_deg": 0.0
+  },
+  {
+   "step": "戻る",
+   "piece_mm": [
+    10.97,
+    -11.01,
+    20.0
+   ],
+   "tilt_deg": 0.0
+  }
+ ]
+}

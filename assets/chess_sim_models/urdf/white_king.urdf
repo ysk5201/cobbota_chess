@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<robot name="white_king">
+  <material name="white_king_0"><color rgba="0.90 0.80 0.60 1"/></material>
+  <link name="white_king">
+    <inertial><origin xyz="0.000000 0.000000 0.015697" rpy="0 0 0"/><mass value="0.002391"/><inertia ixx="4.8121e-07" ixy="0" ixz="0" iyy="4.8123e-07" iyz="0" izz="4.6693e-08"/></inertial>
+    <visual><geometry><mesh filename="../meshes/king.stl" scale="0.001 0.001 0.001"/></geometry><material name="white_king_0"/></visual>
+    <collision><origin xyz="0.000000 0.000000 0.002695" rpy="0 0 0"/><geometry><cylinder radius="0.008500" length="0.005390"/></geometry></collision>
+    <collision><origin xyz="0.000000 0.000000 0.008820" rpy="0 0 0"/><geometry><cylinder radius="0.006010" length="0.006860"/></geometry></collision>
+    <collision><origin xyz="0.000000 0.000000 0.017150" rpy="0 0 0"/><geometry><cylinder radius="0.003881" length="0.009800"/></geometry></collision>
+    <collision><origin xyz="0.000000 0.000000 0.026215" rpy="0 0 0"/><geometry><cylinder radius="0.005519" length="0.008330"/></geometry></collision>
+    <collision><origin xyz="0.000000 0.000000 0.034790" rpy="0 0 0"/><geometry><cylinder radius="0.005600" length="0.008820"/></geometry></collision>
+    <collision><origin xyz="0.000000 0.000000 0.044100" rpy="0 0 0"/><geometry><cylinder radius="0.005200" length="0.009800"/></geometry></collision>
+  </link>
+</robot>

@@ -1,0 +1,354 @@
+[
+ {
+  "name": "white_rook_a",
+  "model": "white_rook",
+  "square": "a1",
+  "xyz_m": [
+   -0.077,
+   -0.077,
+   0.02
+  ],
+  "yaw_rad": 1.570796
+ },
+ {
+  "name": "white_pawn_a",
+  "model": "white_pawn",
+  "square": "a2",
+  "xyz_m": [
+   -0.077,
+   -0.055,
+   0.02
+  ],
+  "yaw_rad": 1.570796
+ },
+ {
+  "name": "black_pawn_a",
+  "model": "black_pawn",
+  "square": "a7",
+  "xyz_m": [
+   -0.077,
+   0.055,
+   0.02
+  ],
+  "yaw_rad": -1.570796
+ },
+ {
+  "name": "black_rook_a",
+  "model": "black_rook",
+  "square": "a8",
+  "xyz_m": [
+   -0.077,
+   0.077,
+   0.02
+  ],
+  "yaw_rad": -1.570796
+ },
+ {
+  "name": "white_knight_b",
+  "model": "white_knight",
+  "square": "b1",
+  "xyz_m": [
+   -0.055,
+   -0.077,
+   0.02
+  ],
+  "yaw_rad": 1.570796
+ },
+ {
+  "name": "white_pawn_b",
+  "model": "white_pawn",
+  "square": "b2",
+  "xyz_m": [
+   -0.055,
+   -0.055,
+   0.02
+  ],
+  "yaw_rad": 1.570796
+ },
+ {
+  "name": "black_pawn_b",
+  "model": "black_pawn",
+  "square": "b7",
+  "xyz_m": [
+   -0.055,
+   0.055,
+   0.02
+  ],
+  "yaw_rad": -1.570796
+ },
+ {
+  "name": "black_knight_b",
+  "model": "black_knight",
+  "square": "b8",
+  "xyz_m": [
+   -0.055,
+   0.077,
+   0.02
+  ],
+  "yaw_rad": -1.570796
+ },
+ {
+  "name": "white_bishop_c",
+  "model": "white_bishop",
+  "square": "c1",
+  "xyz_m": [
+   -0.033,
+   -0.077,
+   0.02
+  ],
+  "yaw_rad": 1.570796
+ },
+ {
+  "name": "white_pawn_c",
+  "model": "white_pawn",
+  "square": "c2",
+  "xyz_m": [
+   -0.033,
+   -0.055,
+   0.02
+  ],
+  "yaw_rad": 1.570796
+ },
+ {
+  "name": "black_pawn_c",
+  "model": "black_pawn",
+  "square": "c7",
+  "xyz_m": [
+   -0.033,
+   0.055,
+   0.02
+  ],
+  "yaw_rad": -1.570796
+ },
+ {
+  "name": "black_bishop_c",
+  "model": "black_bishop",
+  "square": "c8",
+  "xyz_m": [
+   -0.033,
+   0.077,
+   0.02
+  ],
+  "yaw_rad": -1.570796
+ },
+ {
+  "name": "white_queen_d",
+  "model": "white_queen",
+  "square": "d1",
+  "xyz_m": [
+   -0.011,
+   -0.077,
+   0.02
+  ],
+  "yaw_rad": 1.570796
+ },
+ {
+  "name": "white_pawn_d",
+  "model": "white_pawn",
+  "square": "d2",
+  "xyz_m": [
+   -0.011,
+   -0.055,
+   0.02
+  ],
+  "yaw_rad": 1.570796
+ },
+ {
+  "name": "black_pawn_d",
+  "model": "black_pawn",
+  "square": "d7",
+  "xyz_m": [
+   -0.011,
+   0.055,
+   0.02
+  ],
+  "yaw_rad": -1.570796
+ },
+ {
+  "name": "black_queen_d",
+  "model": "black_queen",
+  "square": "d8",
+  "xyz_m": [
+   -0.011,
+   0.077,
+   0.02
+  ],
+  "yaw_rad": -1.570796
+ },
+ {
+  "name": "white_king_e",
+  "model": "white_king",
+  "square": "e1",
+  "xyz_m": [
+   0.011,
+   -0.077,
+   0.02
+  ],
+  "yaw_rad": 1.570796
+ },
+ {
+  "name": "white_pawn_e",
+  "model": "white_pawn",
+  "square": "e2",
+  "xyz_m": [
+   0.011,
+   -0.055,
+   0.02
+  ],
+  "yaw_rad": 1.570796
+ },
+ {
+  "name": "black_pawn_e",
+  "model": "black_pawn",
+  "square": "e7",
+  "xyz_m": [
+   0.011,
+   0.055,
+   0.02
+  ],
+  "yaw_rad": -1.570796
+ },
+ {
+  "name": "black_king_e",
+  "model": "black_king",
+  "square": "e8",
+  "xyz_m": [
+   0.011,
+   0.077,
+   0.02
+  ],
+  "yaw_rad": -1.570796
+ },
+ {
+  "name": "white_bishop_f",
+  "model": "white_bishop",
+  "square": "f1",
+  "xyz_m": [
+   0.033,
+   -0.077,
+   0.02
+  ],
+  "yaw_rad": 1.570796
+ },
+ {
+  "name": "white_pawn_f",
+  "model": "white_pawn",
+  "square": "f2",
+  "xyz_m": [
+   0.033,
+   -0.055,
+   0.02
+  ],
+  "yaw_rad": 1.570796
+ },
+ {
+  "name": "black_pawn_f",
+  "model": "black_pawn",
+  "square": "f7",
+  "xyz_m": [
+   0.033,
+   0.055,
+   0.02
+  ],
+  "yaw_rad": -1.570796
+ },
+ {
+  "name": "black_bishop_f",
+  "model": "black_bishop",
+  "square": "f8",
+  "xyz_m": [
+   0.033,
+   0.077,
+   0.02
+  ],
+  "yaw_rad": -1.570796
+ },
+ {
+  "name": "white_knight_g",
+  "model": "white_knight",
+  "square": "g1",
+  "xyz_m": [
+   0.055,
+   -0.077,
+   0.02
+  ],
+  "yaw_rad": 1.570796
+ },
+ {
+  "name": "white_pawn_g",
+  "model": "white_pawn",
+  "square": "g2",
+  "xyz_m": [
+   0.055,
+   -0.055,
+   0.02
+  ],
+  "yaw_rad": 1.570796
+ },
+ {
+  "name": "black_pawn_g",
+  "model": "black_pawn",
+  "square": "g7",
+  "xyz_m": [
+   0.055,
+   0.055,
+   0.02
+  ],
+  "yaw_rad": -1.570796
+ },
+ {
+  "name": "black_knight_g",
+  "model": "black_knight",
+  "square": "g8",
+  "xyz_m": [
+   0.055,
+   0.077,
+   0.02
+  ],
+  "yaw_rad": -1.570796
+ },
+ {
+  "name": "white_rook_h",
+  "model": "white_rook",
+  "square": "h1",
+  "xyz_m": [
+   0.077,
+   -0.077,
+   0.02
+  ],
+  "yaw_rad": 1.570796
+ },
+ {
+  "name": "white_pawn_h",
+  "model": "white_pawn",
+  "square": "h2",
+  "xyz_m": [
+   0.077,
+   -0.055,
+   0.02
+  ],
+  "yaw_rad": 1.570796
+ },
+ {
+  "name": "black_pawn_h",
+  "model": "black_pawn",
+  "square": "h7",
+  "xyz_m": [
+   0.077,
+   0.055,
+   0.02
+  ],
+  "yaw_rad": -1.570796
+ },
+ {
+  "name": "black_rook_h",
+  "model": "black_rook",
+  "square": "h8",
+  "xyz_m": [
+   0.077,
+   0.077,
+   0.02
+  ],
+  "yaw_rad": -1.570796
+ }
+]

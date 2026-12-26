@@ -1,0 +1,11 @@
+<?xml version="1.0"?>
+<robot name="black_knight">
+  <material name="black_knight_0"><color rgba="0.16 0.09 0.06 1"/></material>
+  <link name="black_knight">
+    <inertial><origin xyz="-0.000017 0.000000 0.010425" rpy="0 0 0"/><mass value="0.001358"/><inertia ixx="1.0341e-07" ixy="0" ixz="0" iyy="1.0703e-07" iyz="0" izz="2.1520e-08"/></inertial>
+    <visual><geometry><mesh filename="../meshes/knight.stl" scale="0.001 0.001 0.001"/></geometry><material name="black_knight_0"/></visual>
+    <collision><origin xyz="0.000000 0.000000 0.001800" rpy="0 0 0"/><geometry><cylinder radius="0.007250" length="0.003600"/></geometry></collision>
+    <collision><origin xyz="0.000000 0.000000 0.013800" rpy="0 0 0"/><geometry><box size="0.010600 0.005600 0.020400"/></geometry></collision>
+    <collision><origin xyz="0.002600 0.000000 0.024000" rpy="0 0 0"/><geometry><box size="0.007000 0.005600 0.007000"/></geometry></collision>
+  </link>
+</robot>

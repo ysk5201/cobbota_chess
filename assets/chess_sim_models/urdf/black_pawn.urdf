@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<robot name="black_pawn">
+  <material name="black_pawn_0"><color rgba="0.16 0.09 0.06 1"/></material>
+  <link name="black_pawn">
+    <inertial><origin xyz="-0.000000 0.000000 0.009727" rpy="0 0 0"/><mass value="0.000808"/><inertia ixx="6.0793e-08" ixy="0" ixz="0" iyy="6.0793e-08" iyz="0" izz="8.9715e-09"/></inertial>
+    <visual><geometry><mesh filename="../meshes/pawn.stl" scale="0.001 0.001 0.001"/></geometry><material name="black_pawn_0"/></visual>
+    <collision><origin xyz="0.000000 0.000000 0.001430" rpy="0 0 0"/><geometry><cylinder radius="0.006500" length="0.002860"/></geometry></collision>
+    <collision><origin xyz="0.000000 0.000000 0.004680" rpy="0 0 0"/><geometry><cylinder radius="0.003968" length="0.003640"/></geometry></collision>
+    <collision><origin xyz="0.000000 0.000000 0.009100" rpy="0 0 0"/><geometry><cylinder radius="0.002939" length="0.005200"/></geometry></collision>
+    <collision><origin xyz="0.000000 0.000000 0.013910" rpy="0 0 0"/><geometry><cylinder radius="0.002575" length="0.004420"/></geometry></collision>
+    <collision><origin xyz="0.000000 0.000000 0.018460" rpy="0 0 0"/><geometry><cylinder radius="0.004200" length="0.004680"/></geometry></collision>
+    <collision><origin xyz="0.000000 0.000000 0.023400" rpy="0 0 0"/><geometry><cylinder radius="0.004045" length="0.005200"/></geometry></collision>
+  </link>
+</robot>
