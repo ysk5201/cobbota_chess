@@ -1,0 +1,11 @@
+# ROS 2 Jazzy + Gazebo Harmonic。aptのJazzyが入っていれば使わない
+channels: [robostack-jazzy, conda-forge]
+dependencies:
+  - ros-jazzy-ros-base=0.11.0
+  - ros-jazzy-ros-gz-sim=1.0.25
+  - ros-jazzy-ros-gz-bridge=1.0.25
+  - ros2-ros-gz-bridge=1.0.25=*_32     # 同上
+  - ros-jazzy-gz-ros2-control=1.2.20
+  - ros2-gz-ros2-control=1.2.20=*_33   # これより前のビルドは依存の宣言漏れで動かない
+  - ros-jazzy-ros2-controllers=4.43.1
+  - ros-jazzy-moveit=2.12.4

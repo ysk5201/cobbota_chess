@@ -1,0 +1,9 @@
+# 動かす1手
+piece: white_knight_b      # chess_world.sdf での名前
+from: b1
+to: c3
+yaw_deg: 0                 # 指が開く向き。0は列方向(a-h)で、ナイトの平らな面をはさむ
+open_mm: 4                 # 片側の開き量
+grasp_tip_mm: 15
+place_gap_mm: 0.5          # 置くとき、この高さから放す
+speed: 0.3                 # URDFの最高関節速度に対する割合

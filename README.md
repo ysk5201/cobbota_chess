@@ -1,6 +1,7 @@
 # cobbota_chess
 
-COBOTTA でチェスを指すロボット。いまは到達性の検証だけがある。
+COBOTTA でチェスを指すロボット。いまあるのは、到達性の検証と、Gazebo上で1手を指すシミュレーション。
+最終目標は実機。
 
 ## 到達性の検証
 
@@ -9,7 +10,7 @@ COBOTTA でチェスを指すロボット。いまは到達性の検証だけが
 ```
 
 必要なもの: Linux、git、Python 3.12以上(venv付き)、github.com と pypi.org への接続(初回のみ)。
-ROS と Gazebo は不要。確認した環境は Ubuntu 24.04 / Python 3.13 で、所要は約40秒。
+この検証に ROS と Gazebo は不要。確認した環境は Ubuntu 24.04 / Python 3.13 で、所要は約40秒。
 
 公式モデルの取得、テスト、64マスの判定、配置の探索を行い、次を書き出す。
 
@@ -57,3 +58,31 @@ ROS と Gazebo は不要。確認した環境は Ubuntu 24.04 / Python 3.13 で�
 | 対応 | ROS 2 Humble、MoveIt 2 | ROS 1(Kinetic / Melodic) |
 | ライセンス | URDFとMoveIt設定のパッケージは Apache 2.0 | GPL v2 |
 | 注意 | グリッパが含まれない | ROS 2では動かない |
+
+## シミュレーション
+
+```bash
+./run_simulation.sh            # 画面なし。約1分
+./run_simulation.sh gui:=true  # Gazeboの画面を出す(画面のあるPC用。未確認)
+```
+
+白の b1 のナイトを c3 へ動かし、駒が目的のマスに立ったか、他の駒に触れなかったかを判定する。
+失敗すれば終了コードが0以外になる。動かす手は `simulation/move.yaml` で変える。
+
+![b1からc3](results/simulation.gif)
+
+- ROS 2 Jazzy + Gazebo Harmonic、Ubuntu 24.04。Jazzyが未導入なら、初回に `.ros_env/` へ自動で入れる(約6 GB)。
+  aptで入れたJazzyも使う作りだが、未確認。
+- 画面のないサーバーでは、描画のために `apt install libegl-mesa0 libgl1-mesa-dri libegl1` が必要。
+- 流れ: `prepare.py` が軌道を計画し、`demo.py` が標準の `FollowJointTrajectory` でコントローラに送る。
+  実機では `ros2_control` のハードウェア部分(`GazeboSimSystem`)を差し替える。
+- 軌道は自前の逆運動学で作る。MoveIt 2 は環境に入れてあるだけで、まだ使っていない。
+
+### 実機と違うところ
+
+- 駒の位置は既知としている。カメラでの認識はない。
+- 腕の質量は公式ROS 1版の概算値。グリッパの質量、腕の最大トルク、摩擦は仮の値。
+- 左右の指の連動はGazeboの物理エンジンが拘束として扱えず、制御側の追従で代用している。運搬中に駒が最大約1 mm横へずれるのはこの影響とみられる。
+- 腕は位置指令にほぼ完全に追従する。実機の誤差や遅れは再現していない。
+- 対応するのは初期配置から空きマスへの1手だけ。駒を取る手と、続けて指すことは未対応。
+- 純正の指を使う。d2とe2のポーンは純正の指では動かせない(`results/gripping.md`)。
