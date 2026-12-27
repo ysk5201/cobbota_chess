@@ -295,7 +295,7 @@ export class Eyes {
   // 指せる手ごとに、指した後の盤が画像とどれだけ合うかを点数にし、最も合う手を選ぶ。「まだ指していない」も候補に入れる
   read(images, game) {
     const start = performance.now(), eyes = this.open(images);
-    if (!eyes) return { why: "盤のマス目が見えません" };
+    if (!eyes) return { san: null, why: "盤のマス目が見えません", likely: [] };
     const now = () => Object.fromEntries(game.board().flat().filter(Boolean).map(c => [c.square, { type: KIND[c.type], white: c.color === "w", square: c.square }]));
     const before = now(), options = [{ san: null, board: before }];
     for (const san of game.moves()) { game.move(san); options.push({ san, board: now() }); game.undo(); }
@@ -316,7 +316,7 @@ export class Eyes {
     const stays = board.filter(p => before[p.square] && name(before[p.square]) !== name(p) && eyes.fit(before[p.square], board).score > eyes.fit(p, board).score - 5).map(p => p.square);
     const moved = [...squares].filter(s => name(best.board[s]) !== name(before[s])), strange = this.strange(images, eyes.views, moved), hand = strange >= HAND;
     const why = hand ? "盤の上に手か物があります" : stays.length ? `${stays.join("、")}の駒が取られずに残っています` : missing.length ? `${missing.join("、")}の駒が見つかりません` : margin < 8 ? "2つの手の見分けがつきません" : best.san ? "" : "まだ指していません";
-    return { san: why ? null : best.san, why, hand, strange, margin, options: options.length - 1, ms: performance.now() - start };
+    return { san: why ? null : best.san, why, hand, strange, margin, likely: order.map(i => options[i].san).filter(Boolean), options: options.length - 1, ms: performance.now() - start };
   }
 
   // つかむ前(before)と持ち上げた後(after)の画像を比べ、持っていれば駒が写るはずの所が、駒の色に変わったかを調べる。

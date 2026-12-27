@@ -430,6 +430,18 @@ export class Sim {
 }
 
 // chess.jsの指し手を、駒の動きに分解して実行する。robot=trueならロボット、falseなら人の手
+// 試験用(sim.sloppy)。隣の空いたマスとの境目の位置を返し、手を読み取れない置き方にする
+function astray(sim, square) {
+  const next = [[0, -1], [0, 1], [1, 0], [-1, 0]].find(([a, b]) => {
+    const f = "abcdefgh".indexOf(square[0]) + a, r = +square[1] + b;
+    return f >= 0 && f < 8 && r > 0 && r < 9 && !sim.on("abcdefgh"[f] + r);
+  });
+  if (!sim.sloppy || !next) return null;
+  sim.sloppy = false;
+  const [x, y] = squareXY(square), side = seat.white ? 1 : -1;
+  return [x + next[0] * side * SQ / 2, y + next[1] * side * SQ / 2, TOP];
+}
+
 export function playMove(sim, move, robot, onPlaced) {
   const on = sim.pieces.filter(p => p.square).map(p => ({ piece: p, type: p.type, white: p.white, square: p.square }));
   const piece = sim.on(move.from), taken = move.isEnPassant?.() ? sim.on(move.to[0] + move.from[1]) : move.captured && sim.on(move.to);
@@ -449,7 +461,7 @@ export function playMove(sim, move, robot, onPlaced) {
   if (robot) sim.queue.push({ start: () => { sim.observe(on); return [{ label: "カメラで駒の位置を調べています", time: 0.6 }]; } });
   for (const [p, to, note] of jobs) {
     if (robot) sim.robotMove(p, to(), note, r => onPlaced?.(r));
-    else sim.handMove(p, p.square ? sim.loose(to()) : to(), 0.9);
+    else sim.handMove(p, p === piece && astray(sim, move.to) || (p.square ? sim.loose(to()) : to()), 0.9);
   }
   if (robot) {
     sim.goHome();

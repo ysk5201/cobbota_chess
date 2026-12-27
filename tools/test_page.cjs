@@ -62,9 +62,51 @@ const server = http.createServer((q, r) => {
     async 手を残す(t = open(desk)) {
       t = await t; await t.page.click('#light [data-v="evening"]'); await t.page.click("#rest"); await t.move("e2", "e4");
       await t.page.waitForFunction(() => /手が離れるのを待って/.test(document.getElementById("doing").textContent), null, { timeout: 30000 });
-      await t.page.waitForTimeout(5000); assert.equal(await t.text("moves"), "1.e4"); if (out) await t.page.screenshot({ path: `${out}/hand.png` });
-      await t.page.click("#rest"); await t.ready(); assert.match(await t.text("moves"), /1\.e4\S+/); assert.match(await t.text("read"), /e4と読み取りました/); await t.done("rest");
+      await t.page.waitForSelector("#ask", { timeout: 60000 }); assert.match(await t.text("doubt"), /手か物/); await t.page.waitForTimeout(3000); assert.equal(await t.text("moves"), "1.?");   // どかなければ、聞きながら待つ
+      if (out) await t.page.screenshot({ path: `${out}/hand.png` });
+      await t.page.click("#rest"); await t.ready(); assert.match(await t.text("moves"), /1\.e4\S+/); assert.match(await t.text("read"), /e4と読み取りました/); assert(!await t.page.isVisible("#ask")); await t.done("rest");
     },
+    // 駒を境目に置いて読み取れなくし、答え方ごとに試す
+    async 聞いて続ける(t = open(desk)) {
+      t = await t;
+      await t.page.click("#sloppy"); await t.move("e2", "e4"); await t.page.waitForSelector("#ask", { timeout: 60000 }); assert.equal(await t.page.getAttribute("#sloppy", "aria-pressed"), "false"); assert.match(await t.text("turn"), /どの手を/); if (out) await t.page.screenshot({ path: `${out}/ask.png` });
+      await t.page.waitForTimeout(3000); assert.equal(await t.text("moves"), "1.?"); assert.equal(await t.text("count"), "0個");       // 答えるまで動かない
+      await t.page.click("#likely button:has-text('e2のポーンをe4へ')"); assert(!await t.page.isVisible("#ask")); await t.ready(); assert.match(await t.text("moves"), /1\.e4\S+/); assert.notEqual(await t.text("count"), "0個");
+      await t.done("ask-end");
+    },
+    async 聞いて置き直す(t = open(desk)) {
+      t = await t;
+      const lost = async () => { await t.page.click("#sloppy"); await t.move("d2", "d3"); await t.page.waitForSelector("#ask", { timeout: 60000 }); };
+      await lost(); await t.page.click("#takeback"); await t.ready(); assert.equal(await t.text("moves"), ""); assert(!await t.page.isVisible("#ask"));
+      await lost(); await t.page.click("#retake"); await t.ready(); assert.match(await t.text("moves"), /1\.d3\S+/); assert.match(await t.text("read"), /d3と読み取りました/);
+      await t.done("ask-retake");
+    },
+    async 聞いて違う手(t = open(phone)) {
+      t = await t; await t.page.click("#sloppy"); await t.move("d2", "d4"); await t.page.waitForSelector("#ask", { timeout: 60000 });
+      assert(await t.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "横にはみ出す"); if (out) await t.page.screenshot({ path: `${out}/ask-phone.png` });
+      assert(await t.page.isDisabled("#other")); await t.page.selectOption("#others", "a3"); await t.page.click("#other"); await t.ready(); assert.match(await t.text("moves"), /1\.a3\S+/); await t.done("ask-other");
+    },
+    // 境目に置いた手を、読めたことにしないか。正しい手が候補の上位3つに入るか
+    ...Object.fromEntries([1, 2].map(seed => [`境目${seed}`, async () => {
+      const t = await open(desk);
+      const r = await t.page.evaluate(async seed => {
+        const { sim, read, camera } = window.robot, { playMove, seat } = await import("./sim.js"), { Chess } = await import("./vendor/chess.js");
+        const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647, out = { n: 0, hand: 0, top: 0, said: [], out: [] }, end = performance.now() + 45000;
+        while (performance.now() < end) {
+          const game = new Chess(); for (let i = Math.floor(random() * 30) * 2; i > 0 && !game.isGameOver(); i--) { const a = game.moves().filter(m => !m.includes("=")); if (!a.length) break; game.move(a[Math.floor(random() * a.length)]); }
+          seat.white = game.turn() === "w"; camera.light(["day", "evening", "dim"][Math.floor(random() * 3)]); sim.reset(game.board()); camera.remember();
+          const all = game.moves({ verbose: true }).filter(m => !m.promotion); if (!all.length) continue;
+          const before = new Chess(game.fen()), m = game.move(all[Math.floor(random() * all.length)]); sim.sloppy = true;
+          playMove(sim, m, false); if (sim.sloppy) continue;    // 隣がすべて埋まっていて、境目に置けなかった
+          while (sim.busy) sim.step();
+          const r = read(before); out.n++; if (r.hand) out.hand++; if (r.san) out.said.push(`${m.san}を${r.san}と判断 ${before.fen()}`);
+          if (r.likely.slice(0, 3).includes(m.san)) out.top++; else out.out.push(`${m.san}は${r.likely.indexOf(m.san) + 1}番目`);
+        }
+        return out;
+      }, seed * 911);
+      console.log(`  境目${r.n}手: 読めたと判断${r.said.length}、手や物と判断${r.hand}、正しい手が上位3つ${r.top}`, r.said.slice(0, 4), r.out.slice(0, 8));
+      assert.deepEqual([r.said, t.errors], [[], []]); console.log("合格 境目", seed); await t.context.close();
+    }])),
     async 黒を持つ(t = open(desk)) {
       t = await t; await t.page.click('#color [data-v="b"]'); await t.ready();                    // まだ指していないので、すぐにロボットが白で指す
       assert.match(await t.text("moves"), /^1\.\S+$/); assert(await t.page.isDisabled("#undo")); assert.match(await t.text("doing"), /黒い駒/);
