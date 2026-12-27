@@ -471,7 +471,7 @@ function start(sim, model, bin) {
   };
   const room = v => { light(v); store.set("light", v); press("light", v); if (!sim.hand && !sim.busy) eyes.remember(photograph()); };
   $("light").onclick = e => e.target.dataset.v && room(e.target.dataset.v);
-  let speed = +(store.get("speed") ?? 2);
+  let speed = +(store.get("speed") ?? 1);
   $("speed").onclick = e => { if (e.target.dataset.v) { speed = +e.target.dataset.v; store.set("speed", speed); press("speed", String(speed)); } };
   press("speed", String(speed));
   $("cam").onclick = e => e.target.dataset.v && look(e.target.dataset.v);

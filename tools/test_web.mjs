@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import assert from "node:assert";
 import load from "../docs/vendor/mujoco.js";
 import { Chess } from "../docs/vendor/chess.js";
-import { Arm } from "../docs/robot.js";
+import { Arm, SOFT } from "../docs/robot.js";
 import { Sim, playMove, squareXY, seat, SQ, TOP } from "../docs/sim.js";
 
 seat.white = process.env.ROBOT !== "white";                     // ROBOT=white でロボットが白を持つ
@@ -13,6 +13,7 @@ const model = JSON.parse(read("../docs/models/models.json"));
 const arm = new Arm(model);
 for (const c of JSON.parse(read("ik_cases.json"))) {
   // Python版が求めた関節角にすると指先がそこへ行き、こちらの逆運動学も同じ所へ行く
+  if (arm.margin(c.q) < 0) continue;                            // ソフトリミットの外は使わない
   for (const q of [c.q, arm.ik(c.p)]) assert(q && Math.hypot(...arm.forward(q).p.map((v, i) => v - c.p[i])) < 1e-6, `逆運動学がPython版と違う: ${c.p} ${q}`);
 }
 
@@ -39,6 +40,22 @@ if (process.env.ROUTES) {
   const squares = [..."abcdefgh"].flatMap(f => [..."12345678"].map(r => f + r)), tilts = {};
   let n = 0, fail = [], home = sim.at;
   sim.pieces = [];
+  // 指令の速度と加速度が上限の何%か、道筋が指先の直線から何mm外れるか、可動端まで何度か
+  const most = { 速度: 0, 加速度: 0, 直線からのずれ: 0 }; let edge = 9;
+  const inspect = route => {
+    for (const k of ["above", "down", "up", "carry", "place", "away"]) for (const path of route[k].paths) {
+      const h = 0.01, a = arm.forward(path.at(0)).p, b = arm.forward(path.end).p, len = Math.hypot(...b.map((v, j) => v - a[j]));
+      for (let t = h; t < path.time; t += h) {
+        const [x, y, z] = [t - h, t, t + h].map(path.at), tip = arm.forward(y).p;
+        arm.joints.forEach((j, m) => {
+          most.速度 = Math.max(most.速度, 100 * Math.abs(z[m] - x[m]) / (2 * h * j.vmax));
+          most.加速度 = Math.max(most.加速度, 100 * Math.abs(z[m] - 2 * y[m] + x[m]) / (h * h * j.amax));
+        });
+        edge = Math.min(edge, arm.margin(y) + SOFT.edge);
+        if (len > 0.001) { const u = tip.reduce((q, v, j) => q + (v - a[j]) * (b[j] - a[j]), 0) / len ** 2; most.直線からのずれ = Math.max(most.直線からのずれ, 1e3 * Math.hypot(...tip.map((v, j) => v - a[j] - u * (b[j] - a[j])))); }
+      }
+    }
+  };
   for (const a of squares.filter((s, i) => i % (parts || 1) === part - 1)) {
     const to = [...squares.filter(b => b !== a).map(b => ({ name: b, at: [...squareXY(b), TOP] })), { name: "箱0", at: sim.traySlot(0) }, { name: "箱1", at: sim.traySlot(1) }];
     for (const b of to) for (const type of ["queen", "knight"]) {
@@ -46,11 +63,13 @@ if (process.env.ROUTES) {
       if (type === "knight" && b.at[2] === TOP && !jump) continue;
       sim.at = home; n++;
       // 置いてある位置のずれも含めて試す
-      try { const t = sim.chooseRoute({ type }, squareXY(a).map(v => v + (random() - 0.5) * 0.006), b.at).tilt; const k = Math.round(Math.abs(t) * 57.3); tilts[k] = (tilts[k] ?? 0) + 1; }
+      try { const route = sim.chooseRoute({ type }, squareXY(a).map(v => v + (random() - 0.5) * 0.006), b.at), t = route.tilt; if (n % 6 === 0) inspect(route); const k = Math.round(Math.abs(t) * 57.3); tilts[k] = (tilts[k] ?? 0) + 1; }
       catch { fail.push(`${type} ${a}→${b.name}`); }
     }
   }
   console.log(`軌道 ${n}通り、作れない ${fail.length}`, fail.slice(0, 20), "手の傾き(度)ごとの数", tilts, `1つ${((performance.now()) / n).toFixed(1)} ms`);
+  console.log(`  上限に対する最大: 速度${most.速度.toFixed(1)}%、加速度${most.加速度.toFixed(1)}%、直線からのずれ${most.直線からのずれ.toFixed(2)} mm、可動端まで${(edge * 57.2958).toFixed(2)}度`);
+  assert(most.速度 <= SOFT.rate * 100 && most.加速度 <= SOFT.rate * 100 && edge >= SOFT.edge - 1e-3, "ソフトリミットを超えている");
   process.exit(fail.length ? 1 : 0);
 }
 // DENSE=1/1: 周りの8マスすべてに背の高い駒があっても、どのマスのどの駒にも指が入り、持ち上げて箱へ運べるか
@@ -67,7 +86,7 @@ if (process.env.DENSE) {
   console.log(`密集 ${n}通り、つかめない ${fail.length}、すき間の最小 ${(least * 1e3).toFixed(2)} mm`, fail.slice(0, 12));
   process.exit(fail.length ? 1 : 0);
 }
-let moves = 0, placed = 0, bad = 0, worst = 0, steps = 0, longest = 0;
+let spent = 0, moves = 0, placed = 0, bad = 0, worst = 0, steps = 0, longest = 0;
 let deepest = 0;
 const fingers = new Set(sim.links.slice(7)), owner = new Map(sim.pieces.map(p => [p.body, p.type])), deep = {};
 // 指と駒のめり込み(mm)を記録する
@@ -82,6 +101,8 @@ const probe = () => {
 };
 // 指が、つかむ駒ではない駒に触れた回数
 let touched = 0;
+// 物理計算で実際に出た速さ(上限に対する%)。指は片側40 mm/s
+const real = { 関節: 0, 指: 0 };
 const nudge = () => {
   const all = sim.d.contact, mine = sim.queue.length && sim.moving?.body;
   for (let i = 0; i < sim.d.ncon; i++) {
@@ -115,10 +136,11 @@ for (let g = 0; g < games; g++) {
         if (!r.ok && process.env.FAULTS) events.dropped = (events.dropped ?? 0) + 1;   // 途中で落とすのは想定内。手の終わりに盤が直っていればよい
         else if (!r.ok) { bad++; console.log(`  失敗 対局${g} ${ply} ${move.san} ${r.piece.id} 誤差${r.error?.toFixed(1)} 傾き${r.tilt?.toFixed(0)} ${sim.position(r.piece).map(v => v.toFixed(3))}`); }
       });
-      while (sim.busy && n < 60000) { sim.step(); if (robot && ++n % 50 === 0) { probe(); nudge(); } else if (!robot) n++; }
+      while (sim.busy && n < 120000) { sim.step(); if (robot) { model.joints.forEach((j, k) => { real.関節 = Math.max(real.関節, 100 * Math.abs(sim.d.qvel[k]) / j.vmax); }); if (sim.steps?.[0]?.open !== undefined) real.指 = Math.max(real.指, 100 * Math.abs(sim.d.qvel[6]) / 0.04); }
+        if (robot && ++n % 50 === 0) { probe(); nudge(); } else if (!robot) n++; }
     } catch (e) { bad++; console.log(`  例外 対局${g} ${ply} ${move.san}: ${e.message}`); break; }
     assert(!sim.busy, "動作が終わらない");
-    steps += n;
+    if (robot) spent += n; steps += n;
     if (robot) { moves++; longest = Math.max(longest, n * 0.002); for (const k of move.flags) kinds[k] = (kinds[k] ?? 0) + 1; }
     // 盤上の全駒が、局面どおりのマスに立っているか
     const seen = game.board().flat().filter(Boolean);
@@ -132,5 +154,5 @@ for (let g = 0; g < games; g++) {
 }
 if (deepest > 0.4 && !process.env.FAULTS) { bad++; console.log("  指が駒にめり込んでいる", deep); }
 const wall = (performance.now() - start) / 1e3;
-console.log(`種${process.argv[3] ?? 1}: ロボットの手 ${moves}、置いた駒 ${placed}、問題 ${bad}、最大のずれ ${worst.toFixed(2)} mm、指のめり込み ${deepest.toFixed(2)} mm、最長の手 ${longest.toFixed(1)} 秒、確認 ${JSON.stringify(events)}、種類 ${JSON.stringify(kinds)}、実時間の ${(steps * 0.002 / wall).toFixed(1)} 倍速`);
+console.log(`種${process.argv[3] ?? 1}: ロボットの手 ${moves}、置いた駒 ${placed}、問題 ${bad}、最大のずれ ${worst.toFixed(2)} mm、指のめり込み ${deepest.toFixed(2)} mm、1手の平均 ${(spent * 0.002 / Math.max(1, moves)).toFixed(1)} 秒、最長 ${longest.toFixed(1)} 秒、実際の速さ 関節${real.関節.toFixed(0)}% 指${real.指.toFixed(0)}%、確認 ${JSON.stringify(events)}、種類 ${JSON.stringify(kinds)}、実時間の ${(steps * 0.002 / wall).toFixed(1)} 倍速`);
 process.exit(bad ? 1 : 0);
