@@ -56,9 +56,11 @@ function buildXML(model, pieces, baseY) {
 }
 
 export class Sim {
-    // look(pieces) は、盤上の駒の位置 [x, y] を上カメラから求めて返す関数。ロボットは駒の本当の位置を使わない
-  constructor(mj, model, look, random = Math.random) {
-    this.look = look;
+    // eyes はカメラ。ロボットは駒の本当の位置を使わず、これだけに頼る
+  //   look(pieces): 上カメラで撮り、盤上の駒の位置 [x, y] を返す(見つからない駒はnull)
+  //   before(tip) / held(tip, piece): 横カメラで、つかむ前と持ち上げた後を撮る。heldは持てていればtrue
+  constructor(mj, model, eyes, random = Math.random) {
+    this.eyes = eyes;
     this.random = random;
     this.mj = mj;
     this.model = model;
@@ -166,8 +168,10 @@ export class Sim {
 
   // 上カメラで撮り、盤上の駒の位置を覚える
   observe(on) {
-    const at = this.look(on);
+    const at = this.eyes.look(on);
+    this.scene = on;
     this.belief = new Map(on.map(({ piece, square }, i) => [piece, at[i] ?? squareXY(square)]));
+    return at;
   }
 
   // ロボットが思っている駒の位置。盤上はカメラ、盤の外は自分や人が置いた場所
@@ -186,7 +190,52 @@ export class Sim {
     this.queue.push({ start: () => this.planMove(p, to, note, done) });
   }
 
-  planMove(p, to, note, done) {
+  // つかみ損ねたら、腕をどけて上カメラで見直し、もう一度つかむ。3回だめか、駒が見つからなければ人に頼む
+  retry(p, to, note, done, tries) {
+    this.steps = null;
+    this.queue.shift();
+    const again = [];
+    this.goHome(again);
+    again.push({
+      start: () => {
+        const at = this.observe(this.scene), i = this.scene.findIndex(o => o.piece === p);
+        const lost = i >= 0 && !at[i], ask = tries >= 3 || lost;
+        this.queue.splice(1, 0, ask
+          ? { start: () => { this.onEvent?.("help", p); this.handMove(p, to, 0.9); return [{ label: `${note}を人に置いてもらっています`, time: 0.1, end: () => this.placed(p, to) }]; } }
+          : { start: () => this.planMove(p, to, note, done, tries + 1) });
+        return [{ label: "上カメラで見直しています", time: 0.6 }];
+      }
+    });
+    this.queue.unshift(...again);
+  }
+
+  placed(p, to) {
+    this.belief.set(p, to);
+    this.scene = this.scene.filter(o => o.piece !== p);
+    if (p.square) this.scene.push({ piece: p, type: p.type, white: p.white, square: p.square });
+  }
+
+  // いまの指先からgoalまで動く。まっすぐだと土台に近すぎて通れないときは、盤の中央の上を回る
+  travel(goal, yaw, speed) {
+    const { tip, last } = this;
+    let paths;
+    try { paths = [this.arm.line(tip, goal, this.yaw, yaw, speed, last)]; } catch {
+      const via = [0.235, 0, Math.max(tip[2], goal[2])], first = this.arm.line(tip, via, this.yaw, yaw, speed, last);
+      paths = [first, this.arm.line(via, goal, yaw, yaw, speed, first.end[5])];
+    }
+    this.tip = [...goal]; this.yaw = yaw; this.last = paths.at(-1).end[5];
+    return paths;
+  }
+
+  planMove(p, to, note, done, tries = 1) {
+    const { tip, yaw, last } = this;
+    try { return this.planGrip(p, to, note, done, tries); } catch (e) {   // 指が入らない、届かないときは人に頼む
+      Object.assign(this, { tip, yaw, last });
+      return [{ label: e.message, time: 0.3, end: () => this.retry(p, to, note, done, 3) }];
+    }
+  }
+
+  planGrip(p, to, note, done, tries) {
     const from = this.believed(p), name = LABEL[p.type], d = this.model.pieces[p.type];
     const a = chooseGrip(p.type === "knight", d.radius, [...this.neighbours(p, from), ...this.neighbours(p, to)]);
     if (a.clear < 0) throw new Error(`${name}の周りに指が入りません`);
@@ -198,21 +247,33 @@ export class Sim {
     while (yaw - this.yaw > Math.PI / 2) yaw -= Math.PI;
     while (yaw - this.yaw < -Math.PI / 2) yaw += Math.PI;
     const steps = [], go = (label, goal, speed = SPEED) => {
-      const path = this.arm.line(this.tip, goal, this.yaw, yaw, speed, this.last);
-      this.tip = goal; this.yaw = yaw; this.last = path.end[5];
-      steps.push({ label, path, time: path.time + 0.12 });
+      const paths = this.travel(goal, yaw, speed);
+      paths.forEach((path, i) => steps.push({ label, path, time: path.time + (i === paths.length - 1 ? 0.12 : 0) }));
+      return { tip: this.tip, yaw: this.yaw, last: this.last };
     };
     const grip = (label, open) => steps.push({ label, open, time: CLOSE + 0.15 });
     grip("指を開いています", a.open);
     go(`${note}の上へ動いています`, at(from, over));
-    go(`${note}に手を下ろしています`, at(from, hold), SPEED * 0.6);
+    steps.push({ label: "横カメラで、つかむ前を撮っています", time: 0.1, end: () => this.eyes.before(this.tipNow()) });
+    const low = this.fault ? d.height + 0.004 : hold;          // faultは試験用。手を下ろしきらず、駒の上で空振りする
+    this.fault = false;
+    go(`${note}に手を下ろしています`, at(from, low), SPEED * 0.6);
     grip(`${note}をつかんでいます`, 0);
-    go(`${note}を持ち上げています`, at(from, over), SPEED * 0.6);
+    const lifted = go(`${note}を持ち上げています`, at(from, over), SPEED * 0.6);
+    steps.push({
+      label: "横カメラで、つかめたか確かめています", time: 0.3, end: () => {
+        const held = this.eyes.held(this.tipNow(), p);
+        this.onEvent?.(held ? "held" : "missed", p);
+        if (held) return;
+        Object.assign(this, lifted);                           // 運ぶ予定を取り消し、いまの姿勢から続ける
+        this.retry(p, to, note, done, tries);
+      }
+    });
     go(`${note}を運んでいます`, at(to, over));
     go(`${note}を置いています`, at(to, hold + 0.0005), SPEED * 0.6);
     grip(`${note}を放しています`, a.open);
     go("手を上げています", at(to, over), SPEED * 0.8);
-    steps.push({ label: "手を上げています", time: 0.1, end: () => { this.belief.set(p, to); done?.(this.report(p, to)); } });
+    steps.push({ label: "手を上げています", time: 0.1, end: () => { this.placed(p, to); done?.(this.report(p, to)); } });
     return steps;
   }
 
@@ -221,12 +282,16 @@ export class Sim {
     return { piece: p, error, tilt, ok: error < 4 && tilt < 3 && Math.abs(z - to[2]) < 0.002 };
   }
 
-  goHome() {
-    this.queue.push({
+  // いまの指先の位置(世界座標)。関節の角度だけからわかる
+  tipNow() {
+    const b = this.links[7], z = [2, 5, 8].map(i => this.d.xmat[b * 9 + i]);
+    return z.map((v, i) => this.d.xpos[b * 3 + i] + v * this.model.ik.tip);
+  }
+
+  goHome(queue = this.queue) {
+    queue.push({
       start: () => {
-        const path = this.arm.line(this.tip, HOME, this.yaw, 0, SPEED, this.last);
-        this.tip = [...HOME]; this.yaw = 0; this.last = path.end[5];
-        return [{ label: "元の位置へ戻っています", path, time: path.time }];
+        return this.travel(HOME, 0, SPEED).map(path => ({ label: "元の位置へ戻っています", path, time: path.time }));
       }
     });
   }
@@ -296,7 +361,22 @@ export function playMove(sim, move, robot, onPlaced) {
     if (robot) sim.robotMove(p, to(), note, r => onPlaced?.(r));
     else sim.handMove(p, p.square ? sim.loose(to()) : to(), 0.9);
   }
-  if (robot) sim.goHome();
+  if (robot) {
+    sim.goHome();
+    // 最後に上カメラで、盤上の駒がすべて正しいマスにあるか確かめる。直したら、直った後の盤ももう一度見る
+    const verify = left => ({
+      start: () => {
+        const scene = sim.scene, at = sim.observe(scene);
+        const wrong = scene.filter((o, i) => { const [x, y] = squareXY(o.square); return !at[i] || Math.hypot(at[i][0] - x, at[i][1] - y) > 0.004; });
+        // 人が直すときは、途中で落ちた「取った駒」も先に片付ける
+        if (wrong.length) for (const p of sim.pieces) if (p.out && p.slot && (sim.tilt(p) > 3 || Math.hypot(...sim.position(p).map((v, i) => v - p.slot[i])) > 0.004)) sim.handMove(p, p.slot, 0.6);
+        for (const o of wrong) { sim.onEvent?.("moved", o.piece); sim.handMove(o.piece, spot(o.square), 0.9); }
+        if (wrong.length && left) sim.queue.splice(1, 0, verify(left - 1));
+        return [{ label: "上カメラで、盤を確かめています", time: 0.4 }];
+      }
+    });
+    sim.queue.push(verify(3));
+  }
   if (move.promotion) {
     // 昇格は予備のクイーンと入れ替える(ここだけは物理を使わない)
     const swap = () => {

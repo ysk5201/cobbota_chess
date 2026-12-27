@@ -52,6 +52,11 @@ const server = http.createServer((q, r) => {
       await t.page.reload(); await t.page.waitForSelector("#load", { state: "detached" }); assert.match(await t.text("moves"), /1\.e4/);
       await t.done("desk");
     },
+    async 空振りからの立て直し(t = open({ viewport: { width: 1200, height: 1250 } })) {
+      t = await t; await t.page.click("#fault"); await t.move("d2", "d4"); await t.ready();
+      assert.match(await t.text("again"), /つかみ直し1回/); assert.match(await t.text("grip"), /つかめています/); assert.equal(await t.text("count"), "1個");
+      assert.equal(await t.page.getAttribute("#fault", "aria-pressed"), "false"); await t.done("regrip");
+    },
     async スマホ(t = open(phone)) {
       t = await t; await t.move("d2", "d4"); await t.ready(); await t.press("g1"); await t.page.waitForTimeout(300);
       assert.match(await t.text("doing"), /ナイトの行き先/);
@@ -69,10 +74,18 @@ const server = http.createServer((q, r) => {
       const t = await open({ ...desk, colorScheme: seed === 2 ? "dark" : "light" });
       const r = await t.page.evaluate(async seed => {
         const { sim, camera } = window.robot, { playMove, squareXY } = await import("./sim.js"), { Chess } = await import("./vendor/chess.js");
-        const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647, game = new Chess(), out = { shots: 0, seen: 0, worst: 0, sum: 0, lost: 0, placed: 0, bad: [], off: 0, ms: 0, read: 0, readMs: 0, margin: 1e9, wrong: [] };
+        const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647, game = new Chess(), out = { shots: 0, seen: 0, worst: 0, sum: 0, lost: 0, placed: 0, bad: [], off: 0, ms: 0, read: 0, readMs: 0, margin: 1e9, wrong: [], held: [0, 0], missed: [0, 0], change: { held: [], missed: [] }, events: {} };
         sim.reset(game.board());
-        const look = sim.look;
-        sim.look = on => {
+        const { look, held } = sim.eyes;
+        sim.eyes.held = (tip, p) => {                            // 横カメラの判定を、駒が本当に持ち上がっているかと比べる
+          const said = held(tip, p), truth = sim.position(p)[2] > 0.05, k = truth ? "held" : "missed";
+          out[k][1]++; if (said === truth) out[k][0]++;
+          out.change[k].push(Math.round(camera.side.change ?? 0));
+          return said;
+        };
+        const event = sim.onEvent;
+        sim.onEvent = (n, p) => { out.events[n] = (out.events[n] ?? 0) + 1; event(n, p); };
+        sim.eyes.look = on => {
           const at = look(on);
           out.shots++; out.ms += camera.last.ms;
           at.forEach((p, i) => { if (!p) return out.lost++; const q = sim.position(on[i].piece), e = Math.hypot(p[0] - q[0], p[1] - q[1]) * 1e3; out.seen++; out.sum += e; out.worst = Math.max(out.worst, e); });
@@ -83,6 +96,7 @@ const server = http.createServer((q, r) => {
           const human = game.turn() === "w", before = new Chess(game.fen());
           if (human) { const r = window.robot.read(before); if (r.why !== "まだ指していません") out.wrong.push("指す前: " + JSON.stringify(r)); }
           const all = game.moves({ verbose: true }), rare = all.filter(m => m.captured), pool = rare.length && random() < 0.6 ? rare : all, m = game.move(pool[Math.floor(random() * pool.length)]);
+          if (!human) sim.fault = random() < 0.4;
           playMove(sim, m, m.color === "b", r => { out.placed++; out.off = Math.max(out.off, r.error); if (!r.ok) out.bad.push(m.san + r.error.toFixed(1)); });
           while (sim.busy) sim.step();
           if (human) {
@@ -92,15 +106,18 @@ const server = http.createServer((q, r) => {
           }
           for (const p of sim.pieces) if (p.square) { const [x, y] = squareXY(p.square), q = sim.position(p); if (Math.hypot(q[0] - x, q[1] - y) > 0.005 || sim.tilt(p) > 3) out.bad.push(m.san + " " + p.id); }
         }
-        sim.look = look;
+        sim.eyes.look = look; sim.eyes.held = held;
         return out;
       }, seed * 77);
       console.log(`  撮影${r.shots}回、駒${r.seen}個、位置の誤差 平均${(r.sum / r.seen).toFixed(2)} 最大${r.worst.toFixed(2)} mm、見失い${r.lost}、1枚${(r.ms / r.shots).toFixed(0)} ms、置いた駒${r.placed} 最大のずれ${r.off.toFixed(2)} mm`);
+      const low = Math.min(...r.change.held), high = Math.max(...r.change.missed);
+      console.log(`  横カメラ: 持てた${r.held[1]}回のうち正解${r.held[0]}、空振り${r.missed[1]}回のうち正解${r.missed[0]}、画像の変化 持てた時の最小${low} 空振りの最大${high}、${JSON.stringify(r.events)}`);
       console.log(`  読み取り${r.read}手、間違い${r.wrong.length}、2番目の候補との差の最小${r.margin.toFixed(0)}、1手${(r.readMs / r.read).toFixed(0)} ms`, r.wrong.slice(0, 5));
+      if (out) fs.writeFileSync(`${out}/side${seed}.png`, Buffer.from((await t.page.evaluate(() => document.getElementById("side").toDataURL())).split(",")[1], "base64"));
       if (out) fs.writeFileSync(`${out}/photo${seed}.png`, Buffer.from((await t.page.evaluate(() => document.getElementById("photo").toDataURL())).split(",")[1], "base64"));
-      assert.deepEqual(r.bad, []); assert.deepEqual(r.wrong, []); assert.equal(r.lost, 0); assert(r.worst < 1.2); assert.deepEqual(t.errors, []); console.log("合格 カメラで対局", seed); await t.context.close();
+      assert.equal(r.held[0], r.held[1]); assert.equal(r.missed[0], r.missed[1]); assert.deepEqual(r.bad, []); assert.deepEqual(r.wrong, []); assert.equal(r.lost, 0); assert(r.worst < 1.2); assert.deepEqual(t.errors, []); console.log("合格 カメラで対局", seed); await t.context.close();
     }])),
-    // 動作を省いて配置だけを並べ、多くの局面で手の読み取りを試す。特殊な手を多めに選ぶ
+    // 動作を省いて配置だけを並べ、多くの局面で手の読み取りを試す。特殊な手を多めに選ぶ。予備の駒はクイーンだけなので、昇格もクイーンだけ
     ...Object.fromEntries([1, 2, 3].map(seed => [`読み取り${seed}`, async () => {
       const t = await open(desk);
       const r = await t.page.evaluate(async seed => {
@@ -112,7 +129,7 @@ const server = http.createServer((q, r) => {
         for (let g = 0; performance.now() < end; g++) {
           const game = new Chess(start[g % 3]);
           for (let ply = 0; ply < 40 && !game.isGameOver() && performance.now() < end; ply++) {
-            const all = game.moves({ verbose: true }), rare = all.filter(m => /[cekqp]/.test(m.flags)), pool = rare.length && random() < 0.6 ? rare : all, m = pool[Math.floor(random() * pool.length)];
+            const all = game.moves({ verbose: true }).filter(m => !m.promotion || m.promotion === "q"), rare = all.filter(m => /[cekqp]/.test(m.flags)), pool = rare.length && random() < 0.6 ? rare : all, m = pool[Math.floor(random() * pool.length)];
             if (m.color === "b") { game.move(m); continue; }
             const before = new Chess(game.fen());
             if (ply % 4 === 0) {                                // 反則: 駒を1つ、行けないマスへ動かす
@@ -122,7 +139,6 @@ const server = http.createServer((q, r) => {
               const r = read(before); out.cheat++;
               if (r.san) out.fooled.push(`${m.from}→${to}を${r.san}と判断 差${r.margin.toFixed(0)}`);
             }
-            if (m.promotion && m.promotion !== "q") continue;   // 駒の数が足りないので、昇格はクイーンだけ
             game.move(m); show(game.board());
             const r = read(before); out.n++;
             for (const k of m.flags) out.kinds[k] = (out.kinds[k] ?? 0) + 1;

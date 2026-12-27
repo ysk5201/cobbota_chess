@@ -26,7 +26,7 @@ button:disabled{opacity:.45;cursor:default}
 button.main{background:var(--accent);border-color:var(--accent);color:var(--on)}
 :focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 fieldset{border:0;padding:0;margin:0}legend,label{font-size:14px;color:var(--soft);padding:0;margin-bottom:4px;display:block}
-figure{margin:0}#photo{height:auto;aspect-ratio:1;background:var(--room);border-radius:8px}figcaption{font-size:14px;color:var(--soft);margin-top:6px}figcaption strong{color:var(--ink)}
+figure{margin:0}#photo,#side{height:auto;background:var(--room);border-radius:8px}figcaption{font-size:14px;color:var(--soft);margin-top:6px}figcaption strong{color:var(--ink)}
 dl{margin:0;display:grid;grid-template-columns:1fr 1fr;border-block:1.5px solid var(--line);padding-block:12px;gap:0 12px}
 dt{font-size:14px;color:var(--soft)}dd{margin:0;font-size:26px;font-weight:900;line-height:1.2;font-variant-numeric:tabular-nums;grid-row:2}
 #moves{margin:0;padding:0;list-style:none;font-variant-numeric:tabular-nums;max-height:9.5em;overflow-y:auto}
@@ -49,6 +49,8 @@ progress{width:min(280px,70vw);height:8px;accent-color:#fff}
   <div class="row"><button id="new" class="main">新しい対局</button><button id="undo">待った</button></div>
   <dl><dt>ロボットが置いた駒</dt><dd id="count">0個</dd><dt>置いたずれ(平均)</dt><dd id="error">-</dd></dl>
   <figure><canvas id="photo" width="1080" height="1080" role="img" aria-label="上カメラの画像。見つけた駒に輪郭と十字の印が付く"></canvas><figcaption><strong>上カメラ</strong> <span id="read">あなたが指すと撮影し、どの手かを読み取ります。</span> <span id="seen"></span></figcaption></figure>
+  <figure><canvas id="side" width="640" height="480" role="img" aria-label="横カメラの画像。指の下に駒があるかを枠で示す"></canvas><figcaption><strong>横カメラ</strong> <span id="grip">駒を持ち上げるたびに、つかめたかを確かめます。</span> <span id="again"></span></figcaption></figure>
+  <div class="row"><button id="fault" aria-pressed="false">次の1回、わざと空振りさせる</button></div>
   <fieldset><legend>時間の進み方</legend><div class="row" id="speed"><button data-v="1">実速</button><button data-v="2">2倍</button><button data-v="5">5倍</button></div></fieldset>
   <fieldset><legend>見る位置</legend><div class="row" id="cam"><button data-v="seat">席</button><button data-v="side">横</button><button data-v="top">上</button></div></fieldset>
   <div><label for="level">ロボットの強さ</label><div class="row"><select id="level"><option value="easy">やさしい</option><option value="normal">ふつう</option></select></div></div>
@@ -58,6 +60,7 @@ progress{width:min(280px,70vw);height:8px;accent-color:#fff}
     <p>実機と違う点: 上カメラの画像は3Dの映像から作ったもので、レンズのゆがみは入れていません。あなたの駒とポーンの昇格は、物理を使わずに動かします。質量や摩擦は推定値です。</p>
     <p>あなたが選んだ手は、ロボットには知らせません。ロボットは、指す前の局面と画像を比べて手を読み取ります。</p>
     <p>あなたの駒は、マスの中心から最大2 mmずらして置いています。ロボットは上カメラの画像から輪郭を探し、その位置を頼りにつかみます。</p>
+    <p>駒を持ち上げるたびに、横カメラでつかむ前と後の画像を比べます。つかめていなければ、上カメラで見直してやり直します。</p>
     <p>指は、この盤のために設計した長い指です。グリッパ本体の形は簡略化しています。</p>
     <p>デンソーウェーブの公式ページではありません。<a href="LICENSES.txt">使用しているソフトとモデル</a></p>
   </details>

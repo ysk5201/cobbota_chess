@@ -146,11 +146,11 @@ export class Eye {
         return (data[k] * (1 - f) + data[k + 4] * f) * (1 - g) + (data[k + w] * (1 - f) + data[k + w + 4] * f) * g;
       };
       const red = (u, v) => pick(u, v, 0), blue = (u, v) => pick(u, v, 2), tint = (u, v) => 300 * blue(u, v) / Math.max(70, red(u, v));
-      // 輪郭をまたぐ明暗差。黒い駒は明るさ(赤の成分)を見る。
+      // 輪郭をまたぐ明暗差。黒い駒は明るさ(赤の成分)を見る。白い駒の陰と間違えないよう、内側が暗くなければ点を引く。
       // 白い駒は薄い色のマスと明るさが近いので、色味(青と赤の比)も見る。影の中では色味の差が消えるが、明るさの差が出るので、大きい方を使う
       const across = p.white
         ? (a, b, c, d) => Math.max(tint(a, b) - tint(c, d), (blue(a, b) - blue(c, d)) * 0.6)
-        : (a, b, c, d) => red(c, d) - red(a, b);
+        : (a, b, c, d) => red(c, d) - red(a, b) - Math.max(0, red(a, b) - 80);
       // 輪郭全体の平均。1点だけ強い境目に引かれないよう、差には上限を設ける
       const score = (points, du, dv, gap) => {
         let s = 0;
@@ -214,4 +214,32 @@ export class Eye {
     const why = stays.length ? `${stays.join("、")}の駒が取られずに残っています` : missing.length ? `${missing.join("、")}の駒が見つかりません` : margin < 8 ? "2つの手の見分けがつきません" : best.san ? "" : "まだ指していません";
     return { san: why ? null : best.san, why, margin, options: options.length - 1, ms: performance.now() - start };
   }
+}
+
+// 横カメラ。盤の横から、持ち上げた手の高さを水平に見る。背の高い駒も、持ち上げた駒の下には届かない
+export const SIDE = { width: 640, height: 480, fov: 36, from: [-0.47, 0.03, 0.088], to: [0, 0.03, 0.088] };
+
+// つかむ前(before)と持ち上げた後(after)の画像を比べ、指先のすぐ下に駒が現れたかを調べる。tipは関節の角度からわかる指先の位置
+export function checkHeld(before, after, tip) {
+  const { width, height, fov, from } = SIDE, far = tip[0] - from[0], scale = height / 2 / Math.tan(fov * Math.PI / 360) / far;   // 画素/m
+  const u = width / 2 + (from[1] - tip[1]) * scale, guess = height / 2 + (from[2] - tip[2]) * scale, { data } = after;
+  // 指はオレンジ色。その下端を探し、カメラの取り付けの狂いを補正する
+  let low = -1;
+  for (let v = Math.round(guess - 25); v <= guess + 15; v++) {
+    let n = 0;
+    for (let c = Math.round(u - 20); c <= u + 20; c++) {
+      const i = (v * width + c) * 4;
+      if (data[i] > 60 && data[i] > 1.7 * data[i + 1] && data[i] > 1.7 * data[i + 2]) n++;
+    }
+    if (n >= 3) low = v;
+  }
+  if (low < 0) return { held: false, why: "指が見えません" };
+  const box = [u - 0.005 * scale, low + 0.002 * scale, u + 0.005 * scale, low + 0.008 * scale].map(Math.round);
+  const sum = [0, 0, 0];
+  let n = 0;
+  for (let v = box[1]; v <= box[3]; v++)
+    for (let c = box[0]; c <= box[2]; c++, n++)
+      for (let k = 0; k < 3; k++) sum[k] += data[(v * width + c) * 4 + k] - before.data[(v * width + c) * 4 + k];
+  const change = sum.reduce((t, s) => t + Math.abs(s / n), 0);  // ノイズは平均で消え、駒があれば大きく変わる
+  return { held: change > 15, change, box };
 }

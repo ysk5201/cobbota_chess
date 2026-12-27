@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { OrbitControls } from "./vendor/OrbitControls.js";
 import { Chess } from "./vendor/chess.js";
 import { Sim, playMove, squareXY, SQ, TOP } from "./sim.js";
-import { Eye, slicesOf, CAMERA, MARKS } from "./vision.js";
+import { Eye, slicesOf, checkHeld, CAMERA, MARKS, SIDE } from "./vision.js";
 
 const $ = id => document.getElementById(id);
 const store = { get(k) { try { return localStorage.getItem("cobotta-" + k); } catch { return null; } }, set(k, v) { try { localStorage.setItem("cobotta-" + k, v); } catch { /* 保存できなくても遊べる */ } } };
@@ -32,7 +32,7 @@ try {
   $("loadText").textContent = "ロボットを準備しています";
   const mj = await loadMujoco({ wasmBinary: wasm });
   let camera = null;
-  const sim = new Sim(mj, model, on => camera(on));
+  const sim = new Sim(mj, model, { look: on => camera(on), before: tip => camera.before(tip), held: (tip, p) => camera.held(tip, p) });
   camera = start(sim, model, bin.buffer);
   if (location.hash === "#test") window.robot = { sim, camera, read: camera.read, view: camera.view };   // tools/test_page.cjs が答え合わせに使う
   $("load").remove();
@@ -217,6 +217,46 @@ function start(sim, model, bin) {
     return result.found.map(f => f.ok ? [f.x, f.y] : null);
   }
 
+  // ---- 横カメラ ----
+  const { width: W, height: H } = SIDE, sideTarget = new THREE.WebGLRenderTarget(W, H, { samples: 4, colorSpace: THREE.SRGBColorSpace });
+  const beside = new THREE.PerspectiveCamera(SIDE.fov, W / H, 0.05, 3), sideRaw = new Uint8Array(W * H * 4), sideSheet = $("side").getContext("2d");
+  beside.up.set(0, slip(0.01), 1);                              // 取り付けの狂い: 位置±2 mm、傾き約±0.5度
+  beside.position.set(...SIDE.from.map(v => v + slip(0.002)));
+  beside.lookAt(...SIDE.to.map(v => v + slip(0.002)));
+  let empty = null, regrips = 0;
+  function sidePhoto() {
+    const image = new ImageData(W, H);
+    pose();
+    marks.visible = false;
+    renderer.setRenderTarget(sideTarget);
+    renderer.render(scene, beside);
+    renderer.readRenderTargetPixels(sideTarget, 0, 0, W, H, sideRaw);
+    renderer.setRenderTarget(null);
+    marks.visible = true;
+    for (let v = 0; v < H; v++) image.data.set(sideRaw.subarray((H - 1 - v) * W * 4, (H - v) * W * 4), v * W * 4);
+    for (let i = 0; i < image.data.length; i++) if (i % 4 !== 3) image.data[i] += (Math.random() + Math.random() - 1) * 12;
+    sideSheet.putImageData(image, 0, 0);
+    return image;
+  }
+  shoot.before = () => { empty = sidePhoto(); };
+  shoot.held = tip => {
+    const r = shoot.side = checkHeld(empty, sidePhoto(), tip);
+    if (r.box) {
+      const [a, b, c, d] = r.box;
+      sideSheet.lineWidth = 4;
+      sideSheet.strokeStyle = r.held ? "#5dff8f" : "#ff3b5c";
+      sideSheet.strokeRect(a - 6, b - 4, c - a + 12, d - b + 8);
+    }
+    $("grip").textContent = r.held ? "指の下に駒が見えます。つかめています。" : "指の下に駒が見えません。つかみ直します。";
+    return r.held;
+  };
+  sim.onEvent = name => {
+    if (name === "missed") { regrips++; $("again").textContent = `つかみ直し${regrips}回`; $("fault").setAttribute("aria-pressed", false); }
+    if (name === "help") note = "3回つかめないか、駒が見つからなかったので、人に置いてもらいました。";
+    if (name === "moved") note = "動いてしまった駒を、人に直してもらいました。";
+  };
+  $("fault").onclick = () => { sim.fault = !sim.fault; $("fault").setAttribute("aria-pressed", sim.fault); };
+
   // ---- 対局 ----
   let game = new Chess(), picked = null, cursor = null, thinking = false, ticket = 0, placed = 0, sum = 0, note = "";
   const myTurn = () => game.turn() === "w" && !sim.busy && !thinking && !game.isGameOver();
@@ -237,7 +277,7 @@ function start(sim, model, bin) {
     const m = game.move(move), robot = m.color === "b";
     playMove(sim, m, robot, r => {
       placed++; sum += r.error;
-      if (!r.ok) { note = "うまく置けなかったので、駒を置き直しました。"; const p = r.piece; sim.put(p, p.square ? [...squareXY(p.square), TOP] : p.slot); }
+      if (!r.ok && !r.piece.square) { note = "取った駒をうまく置けなかったので、置き直しました。"; sim.put(r.piece, r.piece.slot); }
       refresh();
     });
     sim.then(() => {
