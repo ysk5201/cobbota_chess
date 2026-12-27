@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>COBOTTAとチェス</title>
-<meta name="claude:search" content="ブラウザの中で動く物理シミュレーションで、デンソーウェーブの小型ロボットアームCOBOTTAとチェスを指すページ。白の駒を選んで動かすと、向かいの白いロボットが上カメラの画像から駒を見つけ、黒の駒をつかんで置き返す。青い部屋に木の盤を置いた3Dの画面。チェスロボット、ロボットアームのシミュレーター、MuJoCo。">
+<meta name="claude:search" content="ブラウザの中で動く物理シミュレーションで、デンソーウェーブの小型ロボットアームCOBOTTAとチェスを指すページ。白の駒を選んで動かすと、向かいの白いロボットが2台のカメラの画像から駒を見つけ、黒の駒をつかんで置き返す。青い部屋に緑とオレンジの盤を置いた3Dの画面。チェスロボット、ロボットアームのシミュレーター、MuJoCo。">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@500;700;900&display=swap">
 <style>
@@ -26,7 +26,7 @@ button:disabled{opacity:.45;cursor:default}
 button.main{background:var(--accent);border-color:var(--accent);color:var(--on)}
 :focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 fieldset{border:0;padding:0;margin:0}legend,label{font-size:14px;color:var(--soft);padding:0;margin-bottom:4px;display:block}
-figure{margin:0}#photo,#side{height:auto;background:var(--room);border-radius:8px}figcaption{font-size:14px;color:var(--soft);margin-top:6px}figcaption strong{color:var(--ink)}
+figure{margin:0}.pair{display:grid;gap:6px}#photo0,#photo1{height:auto;background:var(--room);border-radius:8px}figcaption{font-size:14px;color:var(--soft);margin-top:6px}figcaption strong{color:var(--ink)}
 dl{margin:0;display:grid;grid-template-columns:1fr 1fr;border-block:1.5px solid var(--line);padding-block:12px;gap:0 12px}
 dt{font-size:14px;color:var(--soft)}dd{margin:0;font-size:26px;font-weight:900;line-height:1.2;font-variant-numeric:tabular-nums;grid-row:2}
 #moves{margin:0;padding:0;list-style:none;font-variant-numeric:tabular-nums;max-height:9.5em;overflow-y:auto}
@@ -48,8 +48,8 @@ progress{width:min(280px,70vw);height:8px;accent-color:#fff}
   <div aria-live="polite"><p id="turn">準備中</p><p id="doing"></p></div>
   <div class="row"><button id="new" class="main">新しい対局</button><button id="undo">待った</button></div>
   <dl><dt>ロボットが置いた駒</dt><dd id="count">0個</dd><dt>置いたずれ(平均)</dt><dd id="error">-</dd></dl>
-  <figure><canvas id="photo" width="1080" height="1080" role="img" aria-label="上カメラの画像。見つけた駒に輪郭と十字の印が付く"></canvas><figcaption><strong>上カメラ</strong> <span id="read">あなたが指すと撮影し、どの手かを読み取ります。</span> <span id="seen"></span></figcaption></figure>
-  <figure><canvas id="side" width="640" height="480" role="img" aria-label="横カメラの画像。指の下に駒があるかを枠で示す"></canvas><figcaption><strong>横カメラ</strong> <span id="grip">駒を持ち上げるたびに、つかめたかを確かめます。</span> <span id="again"></span></figcaption></figure>
+  <figure><div class="pair"><canvas id="photo0" width="960" height="720" role="img" aria-label="左前のカメラの画像。見つけた駒に輪郭と十字の印が付く"></canvas><canvas id="photo1" width="960" height="720" role="img" aria-label="右前のカメラの画像。見つけた駒に輪郭と十字の印が付く"></canvas></div>
+    <figcaption><strong>左前と右前のカメラ</strong> <span id="read">あなたが指すと撮影し、どの手かを読み取ります。</span> <span id="seen"></span> <span id="grip">駒を持ち上げるたびに、つかめたかを確かめます。</span> <span id="again"></span></figcaption></figure>
   <div class="row"><button id="fault" aria-pressed="false">次の1回、わざと空振りさせる</button></div>
   <fieldset><legend>時間の進み方</legend><div class="row" id="speed"><button data-v="1">実速</button><button data-v="2">2倍</button><button data-v="5">5倍</button></div></fieldset>
   <fieldset><legend>見る位置</legend><div class="row" id="cam"><button data-v="seat">席</button><button data-v="side">横</button><button data-v="top">上</button></div></fieldset>
@@ -57,11 +57,12 @@ progress{width:min(280px,70vw);height:8px;accent-color:#fff}
   <ol id="moves" aria-label="棋譜"></ol>
   <details><summary>このシミュレーションについて</summary>
     <p>ロボットの動きと駒の接触は、物理エンジンMuJoCoがこの端末の中で計算しています。駒は指の摩擦だけで持ち上がります。</p>
-    <p>実機と違う点: 上カメラの画像は3Dの映像から作ったもので、レンズのゆがみは入れていません。あなたの駒とポーンの昇格は、物理を使わずに動かします。質量や摩擦は推定値です。</p>
-    <p>あなたが選んだ手は、ロボットには知らせません。ロボットは、指す前の局面と画像を比べて手を読み取ります。</p>
-    <p>あなたの駒は、マスの中心から最大2 mmずらして置いています。ロボットは上カメラの画像から輪郭を探し、その位置を頼りにつかみます。</p>
-    <p>駒を持ち上げるたびに、横カメラでつかむ前と後の画像を比べます。つかめていなければ、上カメラで見直してやり直します。</p>
-    <p>指は、この盤のために設計した長い指です。グリッパ本体の形は簡略化しています。</p>
+    <p>盤、駒の高さ、指の長さ、カメラと箱の位置は、実機のために決めた寸法です。駒の細かい形と太さ、指の太さはまだ仮のものです。</p>
+    <p>手前と奥の列では手を傾けます。同じ傾きで運べないときは、途中で手首を半回転させ、駒がまっすぐ立つようにします。</p>
+    <p>あなたが選んだ手は、ロボットには知らせません。ロボットは、指す前の局面と2枚の画像を比べて手を読み取ります。</p>
+    <p>あなたの駒は、マスの中心から最大3 mmずらして置いています。ロボットは盤のマス目からカメラの位置を求め、駒の輪郭を探してつかみます。</p>
+    <p>駒を持ち上げるたびに、指の開きと、つかむ前と後の画像で確かめます。つかめていなければ、見直してやり直します。</p>
+    <p>実機と違う点: カメラの画像は3Dの映像から作ったもので、レンズのゆがみは入れていません。あなたの駒とポーンの昇格は、物理を使わずに動かします。質量や摩擦は推定値で、グリッパ本体の形は簡略化しています。</p>
     <p>デンソーウェーブの公式ページではありません。<a href="LICENSES.txt">使用しているソフトとモデル</a></p>
   </details>
 </aside>

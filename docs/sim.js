@@ -1,19 +1,24 @@
 // MuJoCoの世界と、ロボット・駒の操作。画面には依存しない(Nodeでも動く)。
 // 世界座標: 原点は盤の底面中央、xはa→h、yは1→8、zは上。ロボットはランク8側(黒番)に座る。
-import { Arm, chooseGrip } from "./robot.js";
+import { Arm, TILTS } from "./robot.js";
 
-export const SQ = 0.022, TOP = 0.02;
+// 配置(m)。実機の資料の値
+export const SQ = 0.034, TOP = 0.002;                           // 1マスの大きさ、盤の上面の高さ
+const BASE_Y = 0.216;                                           // 盤の中心から土台の軸まで
+export const BOX = { x: 0.181, y: BASE_Y - 0.148, w: 0.070, d: 0.090, h: 0.040, wall: 0.003 };   // 取った駒の箱(左右に1つずつ)。内寸と高さ
 const NAMES = { k: "king", q: "queen", b: "bishop", n: "knight", r: "rook", p: "pawn" };
 const LABEL = { king: "キング", queen: "クイーン", bishop: "ビショップ", knight: "ナイト", rook: "ルーク", pawn: "ポーン" };
 const CLOSE = 0.3;            // 指を開閉する時間(秒)
-const LOOSE = 0.002;          // 人が置く駒の、マスの中心からのずれの最大(m)
-const HOME = [0.06, -0.2, 0.17], CLEAR = 0.010, HOLD_Z = { knight: 0.0125 }, SPEED = 0.6;
-// 盤の上を空けて待つ位置。ここにいる間に上カメラで撮る
+const LOOSE = 0.003;          // 人が置く駒の、マスの中心からのずれの最大(m)
+const HOLD = 0.012, OVER = 0.062 + 0.008 + HOLD, SPEED = 1;    // つかむ高さと運ぶ高さ(指先、盤の上から)。運ぶ駒の底が、キングの頭より8 mm上を通る
+const HOME = { p: [0.17, 0, 0.2], tilt: 0, spin: 0 };           // 待つ位置(ロボット座標)。ここにいる間は、2台のカメラから盤全体が見える
+const VIA = [0.235, 0];                                         // まっすぐ行けないときに経由する所
+const FINGER = { half: 0.005, thick: 0.006 };                   // 指の幅の半分と厚さ(仮)
 const f = v => v.map(x => +x.toFixed(9)).join(" ");
 
 export const squareXY = s => [("abcdefgh".indexOf(s[0]) - 3.5) * SQ, (+s[1] - 4.5) * SQ];
 
-function buildXML(model, pieces, baseY) {
+function buildXML(model, pieces) {
   const j = model.joints, masses = [1.29, 0.39, 0.35, 0.35, 0.19, 0.03];
   let arm = "", close = "";
   j.forEach((o, i) => {
@@ -23,9 +28,13 @@ function buildXML(model, pieces, baseY) {
   });
   // 指: 内側の面(y=0)から外へ。公式グリッパと同じく片側15 mmまで開き、力は6 Nに制限
   const finger = (name, s) => `<body name="${name}" gravcomp="1"><joint name="${name}" type="slide" axis="0 ${s} 0" range="0 0.015" damping="5" armature="0.02"/>
-    <inertial pos="0 ${s * 0.003} 0.055" mass="0.01" diaginertia="0.000002 0.000002 0.000001"/>
-    <geom class="finger" type="box" size="0.004 0.0025 0.0205" pos="0 ${s * 0.0025} 0.0565"/>
-    <geom class="finger" type="box" size="0.004 0.0033 0.012" pos="0 ${s * 0.0042} 0.0475"/></body>`;
+    <inertial pos="0 ${s * 0.004} 0.08" mass="0.0105" diaginertia="0.000008 0.000008 0.000001"/>
+    <geom class="finger" type="box" size="0.005 0.003 0.035" pos="0 ${s * 0.003} 0.095"/>
+    <geom class="finger" type="box" size="0.007 0.0045 0.012" pos="0 ${s * 0.0055} 0.048"/></body>`;
+  const box = x => [[BOX.w / 2 + BOX.wall, BOX.d / 2 + BOX.wall, 0.001, 0, 0, 0.001],
+    ...[-1, 1].flatMap(s => [[BOX.wall / 2, BOX.d / 2 + BOX.wall, BOX.h / 2, s * (BOX.w + BOX.wall) / 2, 0, BOX.h / 2],
+      [BOX.w / 2, BOX.wall / 2, BOX.h / 2, 0, s * (BOX.d + BOX.wall) / 2, BOX.h / 2]])]
+    .map(([a, b, c, u, v, z]) => `<geom type="box" size="${f([a, b, c])}" pos="${f([x + u, BOX.y + v, z])}" friction="0.8"/>`).join("");
   const bodies = pieces.map(p => {
     const d = model.pieces[p.type];
     return `<body name="${p.id}" pos="${f(p.pos)}" euler="0 0 ${p.white ? 90 : -90}"><freejoint name="${p.id}"/>
@@ -35,16 +44,15 @@ function buildXML(model, pieces, baseY) {
   return `<mujoco><compiler angle="degree" autolimits="true"/>
   <option timestep="0.002" integrator="implicitfast" cone="elliptic" impratio="10"><flag sleep="enable"/></option>
   <size memory="64M"/>
-  <!-- 駒は約1 gと軽く、既定の柔らかい接触では6 Nで指が1.6 mmめり込む。硬くして実物に近づける(0.2 mm)。
+  <!-- 駒は数gと軽く、既定の柔らかい接触では6 Nで指が1.6 mmめり込む。硬くして実物に近づける(0.2 mm)。
        これ以上硬くすると計算が不安定になり、駒が跳ねる -->
   <default><default class="piece"><geom friction="0.8 0.002 0.0001" condim="4" solref="0.004 1" solimp="0.99 0.999 0.0005"/></default>
   <default class="finger"><geom friction="1 0.005 0.0001" condim="4" solref="0.004 1" solimp="0.99 0.999 0.0005"/></default></default>
   <worldbody>
     <geom name="table" type="plane" size="1 1 0.1"/>
-    <geom name="board" type="box" size="0.1035 0.101 0.01" pos="0 0 0.01" friction="0.8"/>
-    <geom name="tray1" type="box" size="0.0225 0.066 0.01" pos="0.131 0.022 0.01" friction="0.8"/>
-    <geom name="tray2" type="box" size="0.0225 0.066 0.01" pos="-0.131 0.022 0.01" friction="0.8"/>
-    <body name="base" pos="0 ${baseY} 0" euler="0 0 -90">${arm}
+    <geom name="board" type="box" size="${f([4 * SQ, 4 * SQ, TOP / 2])}" pos="0 0 ${TOP / 2}" friction="0.8"/>
+    ${box(BOX.x)}${box(-BOX.x)}
+    <body name="base" pos="0 ${BASE_Y} 0" euler="0 0 -90">${arm}
       <body name="hand" gravcomp="1"><inertial pos="0 0 0.018" mass="0.15" diaginertia="0.0001 0.0001 0.0001"/>
         <geom class="finger" type="cylinder" size="0.028 0.0171" pos="0 0 0.0181"/>${finger("left", 1)}${finger("right", -1)}</body>${close}</body>
     ${bodies}
@@ -56,16 +64,15 @@ function buildXML(model, pieces, baseY) {
 }
 
 export class Sim {
-    // eyes はカメラ。ロボットは駒の本当の位置を使わず、これだけに頼る
-  //   look(pieces): 上カメラで撮り、盤上の駒の位置 [x, y] を返す(見つからない駒はnull)
-  //   before(tip) / held(tip, piece): 横カメラで、つかむ前と持ち上げた後を撮る。heldは持てていればtrue
+  // eyes はカメラ。ロボットは駒の本当の位置を使わず、これと指の開きだけに頼る
+  //   look(pieces): 2台で撮り、盤上の駒の位置 [x, y] を返す(見つからない駒はnull)
+  //   before(tip) / held(tip, piece): つかむ前と持ち上げた後を撮る。heldは持てていればtrue
   constructor(mj, model, eyes, random = Math.random) {
     this.eyes = eyes;
     this.random = random;
     this.mj = mj;
     this.model = model;
     this.arm = new Arm(model);
-    this.baseY = 0.101 + model.placement_mm.distance / 1e3;
     this.pieces = [];
     const back = "rnbqkbnr";
     for (const white of [true, false]) {
@@ -75,9 +82,9 @@ export class Sim {
       }
     }
     // 昇格用の予備のクイーン(各色2個)は、人の側の机に置いておく
-    for (const [i, x] of [-0.176, -0.154, 0.154, 0.176].entries())
-      this.pieces.push({ id: "spare" + i, type: "queen", white: i > 1, square: null, home: null, spare: true, pos: [x, -0.135, 0] });
-    this.m = mj.MjModel.from_xml_string(buildXML(model, this.pieces, this.baseY));
+    for (const [i, x] of [-0.204, -0.17, 0.17, 0.204].entries())
+      this.pieces.push({ id: "spare" + i, type: "queen", white: i > 1, square: null, home: null, spare: true, pos: [x, -0.19, 0] });
+    this.m = mj.MjModel.from_xml_string(buildXML(model, this.pieces));
     this.d = new mj.MjData(this.m);
     const id = (kind, name) => mj.mj_name2id(this.m, kind, name);
     const BODY = 1, JOINT = 3;
@@ -88,7 +95,7 @@ export class Sim {
       p.v = this.m.jnt_dofadr[id(JOINT, p.id)];
     }
     this.queue = [];
-    this.home = this.arm.ik(HOME, 0);
+    this.home = this.arm.ik(HOME.p);
     this.reset();
   }
 
@@ -100,11 +107,9 @@ export class Sim {
   reset(board) {
     this.mj.mj_resetData(this.m, this.d);
     this.clear();
-    this.tip = [...HOME];
-    this.yaw = 0;
-    this.last = this.home[5];
+    this.at = { ...HOME, q: this.home };                        // 予定の終わりでの、指先の位置と向き、関節角
     this.home.forEach((v, i) => { this.d.qpos[i] = v; this.d.ctrl[i] = v; });
-    for (const p of this.pieces) { p.square = p.home; p.out = false; p.slot = null; }
+    for (const p of this.pieces) { p.square = p.home; p.out = p.boxed = false; p.slot = null; }
     this.belief = new Map();
     if (board) this.arrange(board);
     else for (const p of this.pieces) if (p.square) this.put(p, this.loose([...squareXY(p.square), TOP]));
@@ -121,7 +126,7 @@ export class Sim {
   arrange(board) {
     const want = [];
     board.flat().forEach(c => c && want.push({ type: NAMES[c.type], white: c.color === "w", square: c.square }));
-    for (const p of this.pieces) { p.square = null; p.out = false; p.slot = null; }
+    for (const p of this.pieces) { p.square = null; p.out = p.boxed = false; p.slot = null; }
     for (const exact of [true, false])
       for (const w of want) {
         if (w.done) continue;
@@ -131,7 +136,12 @@ export class Sim {
     for (const p of this.pieces) {
       if (p.square) this.put(p, this.loose([...squareXY(p.square), TOP]));
       else if (p.spare) this.put(p, p.pos);
-      else { p.out = true; this.put(p, p.white ? this.traySlot() : this.sideSlot(), true); }
+      else if (p.white) {                                       // 箱の中に立てて並べ直す
+        const n = this.pieces.filter(o => o.boxed).length, i = n >> 1;
+        p.out = p.boxed = true;
+        p.slot = this.traySlot(n);
+        this.put(p, [(n % 2 ? -1 : 1) * BOX.x + (i % 3 - 1) * 0.0225, BOX.y + (Math.floor(i / 3) - 1) * 0.03, TOP]);
+      } else { p.out = true; this.put(p, this.sideSlot(), true); }
     }
   }
 
@@ -146,27 +156,27 @@ export class Sim {
     if (out) p.slot = [x, y, z];
   }
 
-  // ロボットが取った駒の置き場。腕に近い方から使う
-  traySlot() {
-    for (let row = 0; row < 6; row++)
-      for (const x of [0.120, -0.120, 0.142, -0.142]) {
-        const s = [x, (3.5 - row) * SQ, TOP];
-        if (!this.pieces.some(p => p.out && p.slot && Math.hypot(p.slot[0] - s[0], p.slot[1] - s[1]) < 0.01)) return s;
-      }
-    throw new Error("取った駒の置き場がいっぱいです");
+  // ロボットが取った駒を放す所。左右の箱に交互に、少しずつ場所を変えて落とす
+  traySlot(n = this.pieces.filter(p => p.boxed).length) {
+    const [x, y] = [[-12, -25], [12, 0], [-12, 25], [12, -25], [-12, 0], [12, 25], [0, -12], [0, 12]][(n >> 1) % 8];
+    return [(n % 2 ? -1 : 1) * BOX.x + x / 1e3, BOX.y + y / 1e3, BOX.h + 0.004];
+  }
+  inBox(p) {
+    const [x, y, z] = this.position(p);
+    return Math.abs(Math.abs(x) - BOX.x) < BOX.w / 2 && Math.abs(y - BOX.y) < BOX.d / 2 && z < BOX.h;
   }
 
   // 人が取った駒の置き場(手前の机の上)
   sideSlot() {
     for (let i = 0; i < 24; i++) {
-      const s = [(i % 8 - 3.5) * SQ, -0.135 - Math.floor(i / 8) * SQ, 0];
+      const s = [(i % 8 - 3.5) * SQ, -0.19 - Math.floor(i / 8) * SQ, 0];
       if (!this.pieces.some(p => p.out && p.slot && Math.hypot(p.slot[0] - s[0], p.slot[1] - s[1]) < 0.01)) return s;
     }
   }
 
-  toRobot([x, y]) { return [this.baseY - y, x]; }
+  toRobot([x, y]) { return [BASE_Y - y, x]; }
 
-  // 上カメラで撮り、盤上の駒の位置を覚える
+  // カメラで撮り、盤上の駒の位置を覚える
   observe(on) {
     const at = this.eyes.look(on);
     this.scene = on;
@@ -177,12 +187,21 @@ export class Sim {
   // ロボットが思っている駒の位置。盤上はカメラ、盤の外は自分や人が置いた場所
   believed(p) { return this.belief.get(p) ?? p.slot ?? (p.spare ? p.pos : squareXY(p.square)); }
 
-  neighbours(p, xy) {
-    const [cx, cy] = this.toRobot(xy);
-    return this.pieces.filter(o => o !== p).map(o => {
-      const [x, y] = this.toRobot(this.believed(o));
-      return [x - cx, y - cy, this.model.pieces[o.type].radius];
-    }).filter(([x, y]) => Math.hypot(x, y) < 0.05);
+  // 指が周りの駒に触れない開き量を選ぶ。指は左右(x)から入る。spotsは [場所, つかむときの駒のずれ] ごとに調べる
+  chooseOpen(p, spots) {
+    const own = p.type === "knight" ? 0.0042 : this.model.pieces[p.type].radius;
+    let best = { clear: -1 };
+    for (let open = own + 0.0015; open <= 0.0145; open += 0.0005) {
+      let clear = open - own;
+      for (const xy of spots)
+        for (const o of this.pieces) {
+          if (o === p || o.boxed) continue;
+          const at = this.believed(o), along = Math.abs(at[0] - xy[0]) - open, across = Math.abs(at[1] - xy[1]);
+          clear = Math.min(clear, Math.hypot(Math.max(0, -along, along - FINGER.thick), Math.max(0, across - FINGER.half)) - this.model.pieces[o.type].radius);
+        }
+      if (clear > best.clear) best = { open, clear };
+    }
+    return best;
   }
 
   // 1つの駒をつかんで置く動作を予約する。removedは、置くときにはもう無い駒
@@ -190,7 +209,7 @@ export class Sim {
     this.queue.push({ start: () => this.planMove(p, to, note, done) });
   }
 
-  // つかみ損ねたら、腕をどけて上カメラで見直し、もう一度つかむ。3回だめか、駒が見つからなければ人に頼む
+  // つかみ損ねたら、腕をどけてカメラで見直し、もう一度つかむ。3回だめか、駒が見つからなければ人に頼む
   retry(p, to, note, done, tries) {
     this.steps = null;
     this.queue.shift();
@@ -203,7 +222,7 @@ export class Sim {
         this.queue.splice(1, 0, ask
           ? { start: () => { this.onEvent?.("help", p); this.handMove(p, to, 0.9); return [{ label: `${note}を人に置いてもらっています`, time: 0.1, end: () => this.placed(p, to) }]; } }
           : { start: () => this.planMove(p, to, note, done, tries + 1) });
-        return [{ label: "上カメラで見直しています", time: 0.6 }];
+        return [{ label: "カメラで見直しています", time: 0.6 }];
       }
     });
     this.queue.unshift(...again);
@@ -215,72 +234,97 @@ export class Sim {
     if (p.square) this.scene.push({ piece: p, type: p.type, white: p.white, square: p.square });
   }
 
-  // いまの指先からgoalまで動く。まっすぐだと土台に近すぎて通れないときは、盤の中央の上を回る
-  travel(goal, yaw, speed) {
-    const { tip, last } = this;
+  // いまの姿勢からgoalまで動く。まっすぐだと土台に近すぎて通れないときは、盤の中央の上を回る
+  travel(goal, speed) {
+    const from = this.at;
     let paths;
-    try { paths = [this.arm.line(tip, goal, this.yaw, yaw, speed, last)]; } catch {
-      const via = [0.235, 0, Math.max(tip[2], goal[2])], first = this.arm.line(tip, via, this.yaw, yaw, speed, last);
-      paths = [first, this.arm.line(via, goal, yaw, yaw, speed, first.end[5])];
+    try { paths = [this.arm.line(from, goal, speed, from.q)]; } catch {
+      const via = { p: [...VIA, Math.max(from.p[2], goal.p[2])], tilt: 0, spin: goal.spin }, first = this.arm.line(from, via, speed, from.q);
+      paths = [first, this.arm.line(via, goal, speed, first.end)];
     }
-    this.tip = [...goal]; this.yaw = yaw; this.last = paths.at(-1).end[5];
+    this.at = { ...goal, q: paths.at(-1).end };
     return paths;
   }
 
   planMove(p, to, note, done, tries = 1) {
-    const { tip, yaw, last } = this;
+    const { at } = this;
     try { return this.planGrip(p, to, note, done, tries); } catch (e) {   // 指が入らない、届かないときは人に頼む
-      Object.assign(this, { tip, yaw, last });
+      this.at = at;
       return [{ label: e.message, time: 0.3, end: () => this.retry(p, to, note, done, 3) }];
     }
   }
 
+  // 手の傾きを選び、動作の軌道を決める。つかむときと置くときの傾きが違うと、駒が傾いて着地する。そこで、
+  //   同じ傾きのまま運ぶか、途中で手首を半回転させて逆の傾きで置く(半回転すると、駒から見た手の傾きは同じになる)。
+  // ナイトは前後があるので半回転させない
+  chooseRoute(p, from, to, low) {
+    const start = this.at, spot = (xy, h, tilt, spin) => ({ p: [...this.toRobot(xy), TOP + h], tilt, spin });
+    const drop = to[2] - TOP + HOLD + 0.0005, over = Math.max(OVER, drop), near = Math.round(start.spin / Math.PI) * Math.PI;
+    const reach = (xy, h, tilt) => [h, over].every(z => this.arm.ik(spot(xy, z, tilt, 0).p, tilt));
+    for (const tilt of TILTS) {
+      if (!reach(from, low, tilt)) continue;
+      // [回す角度, つかむときに先に回しておく角度]。手首が回りきらない所では、半回転より13度手前で止める
+      for (const [half, ahead] of p.type === "knight" ? [[0, 0]] : [[0, 0], [Math.PI, 0], [Math.PI - 0.22, 0], [Math.PI - 0.22, 0.22], [Math.PI - 0.22, 0.11]]) {
+        const last = half ? -tilt : tilt;
+        if ((half && !tilt) || !reach(to, drop, last)) continue;
+        for (const turn of [0, Math.PI, -Math.PI])
+          for (const spin of half ? [half, -half] : [0]) {
+            const a = near + turn + Math.sign(spin) * ahead, b = a + spin;
+            this.at = start;
+            try {
+              const go = (goal, speed) => { const paths = this.travel(goal, speed); return { paths, end: this.at }; };
+              return {
+                tilt, above: go(spot(from, over, tilt, a), SPEED), down: go(spot(from, low, tilt, a), SPEED * 0.6), up: go(spot(from, over, tilt, a), SPEED * 0.6),
+                carry: go(spot(to, over, last, b), SPEED), place: go(spot(to, drop, last, b), SPEED * 0.6), away: go(spot(to, over, last, b), SPEED * 0.8)
+              };
+            } catch { /* 途中で届かないか、手首が回りきらない。次の案へ */ }
+          }
+      }
+    }
+    this.at = start;
+    throw new Error("腕が届きません");
+  }
+
   planGrip(p, to, note, done, tries) {
-    const from = this.believed(p), name = LABEL[p.type], d = this.model.pieces[p.type];
-    const a = chooseGrip(p.type === "knight", d.radius, [...this.neighbours(p, from), ...this.neighbours(p, to)]);
-    if (a.clear < 0) throw new Error(`${name}の周りに指が入りません`);
-    const hold = HOLD_Z[p.type] ?? 0.010, over = 0.049 + CLEAR + hold;
-    // 盤の上面をz=0とする指先の高さを、ロボット座標に直す
-    const at = (xy, h) => [...this.toRobot(xy), TOP + h];
-    // 指の向きは180度対称。いまの向きに近い方へ回す
-    let yaw = a.yaw;
-    while (yaw - this.yaw > Math.PI / 2) yaw -= Math.PI;
-    while (yaw - this.yaw < -Math.PI / 2) yaw += Math.PI;
-    const steps = [], go = (label, goal, speed = SPEED) => {
-      const paths = this.travel(goal, yaw, speed);
-      paths.forEach((path, i) => steps.push({ label, path, time: path.time + (i === paths.length - 1 ? 0.12 : 0) }));
-      return { tip: this.tip, yaw: this.yaw, last: this.last };
-    };
-    const grip = (label, open) => steps.push({ label, open, time: CLOSE + 0.15 });
-    grip("指を開いています", a.open);
-    go(`${note}の上へ動いています`, at(from, over));
-    steps.push({ label: "横カメラで、つかむ前を撮っています", time: 0.1, end: () => this.eyes.before(this.tipNow()) });
-    const low = this.fault ? d.height + 0.004 : hold;          // faultは試験用。手を下ろしきらず、駒の上で空振りする
+    const from = this.believed(p), name = LABEL[p.type], boxed = to[2] > TOP;
+    const { open, clear } = this.chooseOpen(p, boxed ? [from] : [from, to]);
+    if (clear < 0) throw new Error(`${name}の周りに指が入りません`);
+    const low = this.fault ? this.model.pieces[p.type].height + 0.004 : HOLD;   // faultは試験用。手を下ろしきらず、駒の上で空振りする
     this.fault = false;
-    go(`${note}に手を下ろしています`, at(from, low), SPEED * 0.6);
+    const route = this.chooseRoute(p, from, to, low), steps = [];
+    const go = (label, { paths }) => paths.forEach((path, i) => steps.push({ label, path, time: path.time + (i === paths.length - 1 ? 0.12 : 0) }));
+    const grip = (label, open) => steps.push({ label, open, time: CLOSE + 0.15 });
+    grip("指を開いています", open);
+    go(`${note}の上へ動いています`, route.above);
+    steps.push({ label: "カメラで、つかむ前を撮っています", time: 0.1, end: () => this.eyes.before(this.tipNow()) });
+    go(`${note}に手を下ろしています`, route.down);
     grip(`${note}をつかんでいます`, 0);
-    const lifted = go(`${note}を持ち上げています`, at(from, over), SPEED * 0.6);
+    go(`${note}を持ち上げています`, route.up);
     steps.push({
-      label: "横カメラで、つかめたか確かめています", time: 0.3, end: () => {
-        const held = this.eyes.held(this.tipNow(), p);
+      label: "指の開きとカメラで、つかめたか確かめています", time: 0.3, end: () => {
+        const seen = this.eyes.held(this.tipNow(), p), held = seen && this.gap() > 0.004;   // 指が閉じきっていれば、何も持っていない
         this.onEvent?.(held ? "held" : "missed", p);
         if (held) return;
-        Object.assign(this, lifted);                           // 運ぶ予定を取り消し、いまの姿勢から続ける
+        this.at = route.up.end;                                // 運ぶ予定を取り消し、いまの姿勢から続ける
         this.retry(p, to, note, done, tries);
       }
     });
-    go(`${note}を運んでいます`, at(to, over));
-    go(`${note}を置いています`, at(to, hold + 0.0005), SPEED * 0.6);
-    grip(`${note}を放しています`, a.open);
-    go("手を上げています", at(to, over), SPEED * 0.8);
+    go(`${note}を運んでいます`, route.carry);
+    go(boxed ? `${note}を箱へ下ろしています` : `${note}を置いています`, route.place);
+    grip(`${note}を放しています`, open);
+    go("手を上げています", route.away);
     steps.push({ label: "手を上げています", time: 0.1, end: () => { this.placed(p, to); done?.(this.report(p, to)); } });
     return steps;
   }
 
   report(p, to) {
+    if (p.boxed) return { piece: p, ok: this.inBox(p) };
     const [x, y, z] = this.position(p), error = Math.hypot(x - to[0], y - to[1]) * 1e3, tilt = this.tilt(p);
     return { piece: p, error, tilt, ok: error < 4 && tilt < 3 && Math.abs(z - to[2]) < 0.002 };
   }
+
+  // 左右の指のすき間(m)。実機のグリッパも、いまの開きを返す
+  gap() { return 2 * this.d.qpos[6]; }
 
   // いまの指先の位置(世界座標)。関節の角度だけからわかる
   tipNow() {
@@ -291,7 +335,10 @@ export class Sim {
   goHome(queue = this.queue) {
     queue.push({
       start: () => {
-        return this.travel(HOME, 0, SPEED).map(path => ({ label: "元の位置へ戻っています", path, time: path.time }));
+        const near = Math.round(this.at.spin / Math.PI) * Math.PI;
+        for (const turn of [0, Math.PI, -Math.PI])
+          try { return this.travel({ ...HOME, spin: near + turn }, SPEED).map(path => ({ label: "元の位置へ戻っています", path, time: path.time })); } catch { /* 手首が回りきらない。逆に回す */ }
+        throw new Error("元の位置へ戻れません");
       }
     });
   }
@@ -347,7 +394,7 @@ export function playMove(sim, move, robot, onPlaced) {
   const jobs = [];
   if (taken) {
     taken.square = null;
-    jobs.push([taken, () => { const s = robot ? sim.traySlot() : sim.sideSlot(); taken.out = true; taken.slot = s; return s; }, `取る${LABEL[taken.type]}`]);
+    jobs.push([taken, () => { const s = robot ? sim.traySlot() : sim.sideSlot(); taken.out = true; taken.boxed = robot; taken.slot = s; return s; }, `取る${LABEL[taken.type]}`]);
   }
   jobs.push([piece, () => spot(move.to), LABEL[piece.type]]);
   piece.square = move.to;
@@ -356,23 +403,23 @@ export function playMove(sim, move, robot, onPlaced) {
     rook.square = to;
     jobs.push([rook, () => spot(to), LABEL.rook]);
   }
-  if (robot) sim.queue.push({ start: () => { sim.observe(on); return [{ label: "上カメラで駒の位置を調べています", time: 0.6 }]; } });
+  if (robot) sim.queue.push({ start: () => { sim.observe(on); return [{ label: "カメラで駒の位置を調べています", time: 0.6 }]; } });
   for (const [p, to, note] of jobs) {
     if (robot) sim.robotMove(p, to(), note, r => onPlaced?.(r));
     else sim.handMove(p, p.square ? sim.loose(to()) : to(), 0.9);
   }
   if (robot) {
     sim.goHome();
-    // 最後に上カメラで、盤上の駒がすべて正しいマスにあるか確かめる。直したら、直った後の盤ももう一度見る
+    // 最後にカメラで、盤上の駒がすべて正しいマスにあるか確かめる。直したら、直った後の盤ももう一度見る
     const verify = left => ({
       start: () => {
         const scene = sim.scene, at = sim.observe(scene);
-        const wrong = scene.filter((o, i) => { const [x, y] = squareXY(o.square); return !at[i] || Math.hypot(at[i][0] - x, at[i][1] - y) > 0.004; });
+        const wrong = scene.filter((o, i) => { const [x, y] = squareXY(o.square); return !at[i] || Math.hypot(at[i][0] - x, at[i][1] - y) > 0.005; });
         // 人が直すときは、途中で落ちた「取った駒」も先に片付ける
-        if (wrong.length) for (const p of sim.pieces) if (p.out && p.slot && (sim.tilt(p) > 3 || Math.hypot(...sim.position(p).map((v, i) => v - p.slot[i])) > 0.004)) sim.handMove(p, p.slot, 0.6);
+        if (wrong.length) for (const p of sim.pieces) if (p.out && p.slot && (p.boxed ? !sim.inBox(p) : sim.tilt(p) > 3 || Math.hypot(...sim.position(p).map((v, i) => v - p.slot[i])) > 0.004)) sim.handMove(p, p.slot, 0.6);
         for (const o of wrong) { sim.onEvent?.("moved", o.piece); sim.handMove(o.piece, spot(o.square), 0.9); }
         if (wrong.length && left) sim.queue.splice(1, 0, verify(left - 1));
-        return [{ label: "上カメラで、盤を確かめています", time: 0.4 }];
+        return [{ label: "カメラで、盤を確かめています", time: 0.4 }];
       }
     });
     sim.queue.push(verify(3));
@@ -383,7 +430,7 @@ export function playMove(sim, move, robot, onPlaced) {
       const q = sim.pieces.find(o => o.type === "queen" && o.white === piece.white && !o.square);
       if (!q) return;
       const old = q.out ? q.slot : q.pos;
-      q.square = move.to; q.out = false; q.slot = null;
+      q.square = move.to; q.out = q.boxed = false; q.slot = null;
       piece.square = null; piece.out = true;
       sim.put(q, spot(move.to));
       sim.put(piece, old, true);

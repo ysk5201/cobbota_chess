@@ -1,8 +1,8 @@
 import * as THREE from "three";
 import { OrbitControls } from "./vendor/OrbitControls.js";
 import { Chess } from "./vendor/chess.js";
-import { Sim, playMove, squareXY, SQ, TOP } from "./sim.js";
-import { Eye, slicesOf, checkHeld, CAMERA, MARKS, SIDE } from "./vision.js";
+import { Sim, playMove, squareXY, SQ, TOP, BOX } from "./sim.js";
+import { Eyes, slicesOf, CAMERA } from "./vision.js";
 
 const $ = id => document.getElementById(id);
 const store = { get(k) { try { return localStorage.getItem("cobotta-" + k); } catch { return null; } }, set(k, v) { try { localStorage.setItem("cobotta-" + k, v); } catch { /* 保存できなくても遊べる */ } } };
@@ -51,7 +51,7 @@ function start(sim, model, bin) {
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(36, 1, 0.02, 6);
   camera.up.set(0, 0, 1);
   const controls = new OrbitControls(camera, canvas);
-  Object.assign(controls, { enableDamping: true, minDistance: 0.25, maxDistance: 1.6, maxPolarAngle: 1.5, enablePan: false });
+  Object.assign(controls, { enableDamping: true, minDistance: 0.3, maxDistance: 2.2, maxPolarAngle: 1.5, enablePan: false });
   const sun = new THREE.DirectionalLight(0xfff4e4, 2.6);
   sun.position.set(-0.5, -0.45, 0.95);
   sun.castShadow = true;
@@ -77,42 +77,38 @@ function start(sim, model, bin) {
   scene.add(table);
   const paint = () => {
     const room = new THREE.Color(getComputedStyle(document.body).backgroundColor);
-    scene.background = room; scene.fog = new THREE.Fog(room, 1.1, 2.6);
+    scene.background = room; scene.fog = new THREE.Fog(room, 1.6, 3.4);
     table.material.color.copy(room);
   };
   paint();
   matchMedia("(prefers-color-scheme:dark)").addEventListener("change", paint);
   new MutationObserver(paint).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
 
-  const wood = material(0x4a2412, 0.6);
-  const block = (w, d, x, y) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w, d, 0.02), wood); b.position.set(x, y, 0.0099); b.castShadow = b.receiveShadow = true; scene.add(b); };
-  block(0.207, 0.202, 0, 0); block(0.045, 0.132, 0.131, 0.022); block(0.045, 0.132, -0.131, 0.022);
-  const c = document.createElement("canvas"), x2 = c.getContext("2d"), K = 6000;   // 1 mm = 6 px
-  c.width = 0.207 * K; c.height = 0.202 * K;
-  x2.fillStyle = "#5a2d17"; x2.fillRect(0, 0, c.width, c.height);
-  x2.font = "700 44px sans-serif"; x2.textAlign = "center"; x2.textBaseline = "middle";
-  for (let i = 0; i < 8; i++) {
-    for (let j = 0; j < 8; j++) {
-      x2.fillStyle = (i + j) % 2 ? "#e6c792" : "#8a5230";
-      x2.fillRect(c.width / 2 + (i - 4) * SQ * K, c.height / 2 + (3 - j) * SQ * K, SQ * K + 1, SQ * K + 1);
-    }
-    x2.fillStyle = "#e9d3b0";
-    const t = (i - 3.5) * SQ * K;
-    x2.fillText("abcdefgh"[i], c.width / 2 + t, c.height - 40);
-    x2.fillText(i + 1, 46, c.height / 2 - t);
-  }
-  x2.fillStyle = "#1fb35a";                                    // 上カメラが位置合わせに使う四隅の印
-  for (const [x, y] of MARKS) { x2.beginPath(); x2.arc(c.width / 2 + x * K, c.height / 2 - y * K, 0.004 * K, 0, 7); x2.fill(); }
+  // 盤は白・黒・淡いベージュを避けた、つや消しの2色。下に色画用紙を敷き、土台に同じ色の帯を巻く
+  const paper = material(0x3f6fae, 0.95), sheetOf = new THREE.Mesh(new THREE.PlaneGeometry(0.54, 0.36), paper);
+  sheetOf.position.z = 0.0003; sheetOf.receiveShadow = true;
+  const c = document.createElement("canvas"), x2 = c.getContext("2d");
+  c.width = c.height = 1024;
+  for (let i = 0; i < 8; i++)
+    for (let j = 0; j < 8; j++) { x2.fillStyle = (i + j) % 2 ? "#e39a2e" : "#1f6b52"; x2.fillRect(i * 128, (7 - j) * 128, 128, 128); }
   const map = new THREE.CanvasTexture(c);
   map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 8;
-  const top = new THREE.Mesh(new THREE.PlaneGeometry(0.207, 0.202), new THREE.MeshStandardMaterial({ map, roughness: 0.6 }));
-  top.position.z = TOP; top.receiveShadow = true;
-  scene.add(top);
+  const edge = material(0x1f6b52, 0.9), top = new THREE.Mesh(new THREE.BoxGeometry(8 * SQ, 8 * SQ, TOP), [edge, edge, edge, edge, new THREE.MeshStandardMaterial({ map, roughness: 0.9 }), edge]);
+  top.position.z = TOP / 2; top.castShadow = top.receiveShadow = true;
+  scene.add(sheetOf, top);
+  const grey = material(0x8d9aa5, 0.8);
+  for (const s of [-1, 1])
+    for (const [w, d, h, x, y] of [[BOX.w + 2 * BOX.wall, BOX.d + 2 * BOX.wall, 0.002, 0, 0],
+      ...[-1, 1].flatMap(k => [[BOX.wall, BOX.d + 2 * BOX.wall, BOX.h, k * (BOX.w + BOX.wall) / 2, 0], [BOX.w, BOX.wall, BOX.h, 0, k * (BOX.d + BOX.wall) / 2]])]) {
+      const b = new THREE.Mesh(new THREE.BoxGeometry(w, d, h), grey);
+      b.position.set(s * BOX.x + x, BOX.y + y, h / 2); b.castShadow = b.receiveShadow = true; scene.add(b);
+    }
 
   const white = material(0xf3f5f6, 0.35), dark = material(0x3a4650, 0.4), orange = material(0xe2562f, 0.5);
   const moving = ["arm_base_link", "arm_J1", "arm_J2", "arm_J3", "arm_J4", "arm_J5", "arm_J6", "gripper", "left_finger", "right_finger"]
     .map((n, i) => [solid(geometry(n), i > 7 ? orange : i === 6 ? dark : white), sim.links[i]]);
-  const ivory = material(0xf0dcb4, 0.45), ebony = material(0x2b1a14, 0.4), shapes = {};
+  moving.push([solid(geometry("band"), paper), sim.links[0]], ...["left_pad", "right_pad"].map((n, i) => [solid(geometry(n), dark), sim.links[8 + i]]));
+  const ivory = material(0xf4f3ee, 0.5), ebony = material(0x1b1b1d, 0.5), shapes = {};
   const pieceMesh = new Map();
   for (const p of sim.pieces) {
     const m = solid(shapes[p.type] ??= geometry(p.type), p.white ? ivory : ebony);
@@ -122,12 +118,21 @@ function start(sim, model, bin) {
   }
 
   // マスの印: 選んだ駒、行けるマス、直前の手、キーボードの位置
-  const tile = new THREE.PlaneGeometry(SQ, SQ), dot = new THREE.CircleGeometry(0.0034, 24), ring = new THREE.RingGeometry(0.0085, 0.0104, 32);
+  const tile = new THREE.PlaneGeometry(SQ, SQ), dot = new THREE.CircleGeometry(0.0052, 24), ring = new THREE.RingGeometry(0.0135, 0.0162, 40);
   const flat = (color, opacity) => new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false });
   const inks = { last: flat(0xffd54a, 0.38), pick: flat(0xe2562f, 0.75), go: flat(0xe2562f, 0.95), key: flat(0x2f9bff, 0.6) };
   inks.go.depthTest = false;                                    // 行き先は手前の駒に隠れても見せる
   const marks = new THREE.Group();
-  scene.add(marks);
+  // マスの名前。実機の盤には書いていないので、カメラには写さない
+  const names = new THREE.Group();
+  for (const [i, t] of [..."abcdefgh12345678"].entries()) {
+    const n = document.createElement("canvas"), g = n.getContext("2d");
+    n.width = n.height = 64; g.font = "700 48px sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillStyle = "#fff"; g.fillText(t, 32, 34);
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(i < 8 ? 0.014 : 0.01, i < 8 ? 0.014 : 0.01), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(n), transparent: true }));
+    m.position.set(i < 8 ? (i - 3.5) * SQ : -3.84 * SQ, i < 8 ? -4.35 * SQ : (i - 11.18) * SQ, i < 8 ? 0.001 : TOP + 0.0005);   // 段の数字は箱に隠れるので、マスの隅に書く
+    names.add(m);
+  }
+  scene.add(marks, names);
   function mark() {
     marks.clear();
     const add = (g, ink, s, z) => { const m = new THREE.Mesh(g, inks[ink]); const [x, y] = squareXY(s); m.position.set(x, y, TOP + z); marks.add(m); };
@@ -140,7 +145,7 @@ function start(sim, model, bin) {
     if (cursor) add(tile, "key", cursor, 0.00035);
   }
 
-  const seats = { seat: [[0, -0.35, 0.6], [0, 0.03, 0.03]], side: [[-0.72, -0.02, 0.3], [0, 0.1, 0.1]], top: [[0, -0.09, 0.78], [0, 0.02, 0]] };
+  const seats = { seat: [[0, -0.53, 0.8], [0, 0.03, 0.03]], side: [[-0.95, -0.12, 0.42], [0, 0.1, 0.12]], top: [[0, -0.12, 1.05], [0, 0.03, 0]] };
   let seat = "seat";
   const look = name => {
     seat = name;
@@ -170,83 +175,66 @@ function start(sim, model, bin) {
     }
   };
 
-  // ---- 上カメラ ----
-  const N = CAMERA.size, target = new THREE.WebGLRenderTarget(N, N, { samples: 4, colorSpace: THREE.SRGBColorSpace });
-  const above = new THREE.PerspectiveCamera(CAMERA.fov, 1, 0.05, 3), raw = new Uint8Array(N * N * 4), photo = new ImageData(N, N);
-  const slices = {};
+  // ---- 斜めカメラ2台 ----
+  const { width: W, height: H } = CAMERA, slices = {}, raw = new Uint8Array(W * H * 4), slip = d => (Math.random() * 2 - 1) * d;
   for (const type of Object.keys(model.pieces)) {
     const { offset, vertices } = model.meshes[type];
     slices[type] = slicesOf(new Float32Array(bin, offset, vertices * 6), 6);
   }
-  const eye = new Eye(slices), sheet = $("photo").getContext("2d");
-  // 取り付けの狂い: 位置±8 mm、傾き約±1度。画像処理には知らせず、四隅の印から求めさせる
-  const slip = d => (Math.random() * 2 - 1) * d;
-  above.up.set(slip(0.02), 1, 0);
-  above.position.set(slip(0.008), slip(0.008), CAMERA.height + slip(0.008));
-  above.lookAt(slip(0.008), slip(0.008), TOP);
-  let seen = 0, off = 0;
+  const eyes = new Eyes(slices), target = new THREE.WebGLRenderTarget(W, H, { samples: 4, colorSpace: THREE.SRGBColorSpace });
+  // 取り付けの狂い: 位置±10 mm、向き約±1度。画像処理には知らせず、マス目から求めさせる
+  const lenses = CAMERA.spots.map((at, i) => {
+    const c = new THREE.PerspectiveCamera(2 * Math.atan(H / 2 / CAMERA.focal) * 180 / Math.PI, W / H, 0.05, 4);
+    c.up.set(slip(0.015), slip(0.015), 1);
+    c.position.set(...at.map(v => v + slip(0.01)));
+    c.lookAt(slip(0.01), slip(0.01), TOP + slip(0.01));
+    return { c, sheet: $("photo" + i).getContext("2d") };
+  });
+  let seen = 0, off = 0, empty = null, regrips = 0;
   function photograph() {
     pose();
-    marks.visible = false;                                      // 人のための印は写さない
-    renderer.setRenderTarget(target);
-    renderer.render(scene, above);
-    renderer.readRenderTargetPixels(target, 0, 0, N, N, raw);
+    marks.visible = names.visible = false;                      // 人のための印は写さない
+    const images = lenses.map(({ c, sheet }) => {
+      const image = new ImageData(W, H);
+      renderer.setRenderTarget(target);
+      renderer.render(scene, c);
+      renderer.readRenderTargetPixels(target, 0, 0, W, H, raw);
+      for (let v = 0; v < H; v++) image.data.set(raw.subarray((H - 1 - v) * W * 4, (H - v) * W * 4), v * W * 4);
+      for (let i = 0; i < image.data.length; i++) if (i % 4 !== 3) image.data[i] += (Math.random() + Math.random() - 1) * 12;   // 撮像素子のノイズ
+      sheet.putImageData(image, 0, 0);
+      return image;
+    });
     renderer.setRenderTarget(null);
-    marks.visible = true;
-    for (let v = 0; v < N; v++) photo.data.set(raw.subarray((N - 1 - v) * N * 4, (N - v) * N * 4), v * N * 4);
-    for (let i = 0; i < photo.data.length; i++) if (i % 4 !== 3) photo.data[i] += (Math.random() + Math.random() - 1) * 12;   // 撮像素子のノイズ
-    sheet.putImageData(photo, 0, 0);
-    return photo;
+    marks.visible = names.visible = true;
+    return images;
   }
-  const read = before => eye.read(photograph(), before);
+  const read = before => eyes.read(photograph(), before);
   function shoot(on) {
-    const result = eye.look(photograph(), on);
-    if (!result) { $("seen").textContent = "四隅の印が見えません。マスの中心にあるものとして動かします。"; return on.map(() => null); }
-    sheet.lineWidth = 3;
+    const result = eyes.look(photograph(), on);
+    if (!result) { $("seen").textContent = "盤のマス目が見えません。マスの中心にあるものとして動かします。"; return on.map(() => null); }
     on.forEach((p, i) => {
-      const { outline, centre: [u, v], ok, x, y } = result.found[i];
-      sheet.fillStyle = sheet.strokeStyle = ok ? (p.white ? "#e6321e" : "#ffd23c") : "#ff00ff";
-      for (const [a, b] of outline) sheet.fillRect(a - 1.5, b - 1.5, 3, 3);
-      sheet.beginPath(); sheet.moveTo(u - 8, v); sheet.lineTo(u + 8, v); sheet.moveTo(u, v - 8); sheet.lineTo(u, v + 8); sheet.stroke();
-      const [tx, ty] = sim.position(p.piece);                   // 答え合わせ。ロボットには渡さない
-      if (ok) { seen++; off += Math.hypot(x - tx, y - ty) * 1e3; }
+      const f = result.found[i], [tx, ty] = sim.position(p.piece);   // 答え合わせ。ロボットには渡さない
+      if (f.ok) { seen++; off += Math.hypot(f.x - tx, f.y - ty) * 1e3; }
+      result.views.forEach((v, k) => {
+        const { sheet } = lenses[k], [u, w] = v.project(f.x, f.y, TOP);
+        sheet.fillStyle = f.ok ? (p.white ? "#e6321e" : "#ffe23c") : "#ff00ff";
+        for (const ring of result.shape(v, f).rings.filter((r, n) => n % 17 === 0)) for (const [a, b] of ring) sheet.fillRect(a - 1.5, b - 1.5, 3, 3);
+        sheet.fillRect(u - 7, w - 1.5, 14, 3); sheet.fillRect(u - 1.5, w - 7, 3, 14);
+      });
     });
     const lost = result.found.filter(f => !f.ok).length;
     $("seen").textContent = `${on.length - lost}個の駒を${Math.round(result.ms)}ミリ秒で見つけました。` + (lost ? `${lost}個は見つからず、マスの中心にあるものとします。` : "") + `本当の位置とのずれは平均${(off / Math.max(1, seen)).toFixed(2)} mm。`;
     shoot.last = result;
     return result.found.map(f => f.ok ? [f.x, f.y] : null);
   }
-
-  // ---- 横カメラ ----
-  const { width: W, height: H } = SIDE, sideTarget = new THREE.WebGLRenderTarget(W, H, { samples: 4, colorSpace: THREE.SRGBColorSpace });
-  const beside = new THREE.PerspectiveCamera(SIDE.fov, W / H, 0.05, 3), sideRaw = new Uint8Array(W * H * 4), sideSheet = $("side").getContext("2d");
-  beside.up.set(0, slip(0.01), 1);                              // 取り付けの狂い: 位置±2 mm、傾き約±0.5度
-  beside.position.set(...SIDE.from.map(v => v + slip(0.002)));
-  beside.lookAt(...SIDE.to.map(v => v + slip(0.002)));
-  let empty = null, regrips = 0;
-  function sidePhoto() {
-    const image = new ImageData(W, H);
-    pose();
-    marks.visible = false;
-    renderer.setRenderTarget(sideTarget);
-    renderer.render(scene, beside);
-    renderer.readRenderTargetPixels(sideTarget, 0, 0, W, H, sideRaw);
-    renderer.setRenderTarget(null);
-    marks.visible = true;
-    for (let v = 0; v < H; v++) image.data.set(sideRaw.subarray((H - 1 - v) * W * 4, (H - v) * W * 4), v * W * 4);
-    for (let i = 0; i < image.data.length; i++) if (i % 4 !== 3) image.data[i] += (Math.random() + Math.random() - 1) * 12;
-    sideSheet.putImageData(image, 0, 0);
-    return image;
-  }
-  shoot.before = () => { empty = sidePhoto(); };
-  shoot.held = tip => {
-    const r = shoot.side = checkHeld(empty, sidePhoto(), tip);
-    if (r.box) {
-      const [a, b, c, d] = r.box;
-      sideSheet.lineWidth = 4;
-      sideSheet.strokeStyle = r.held ? "#5dff8f" : "#ff3b5c";
-      sideSheet.strokeRect(a - 6, b - 4, c - a + 12, d - b + 8);
-    }
+  shoot.before = () => { empty = photograph(); };
+  shoot.held = (tip, piece) => {
+    const r = shoot.side = eyes.held(empty, photograph(), tip, piece.white);
+    r.boxes.forEach(([a, b, c, d], k) => {
+      const { sheet } = lenses[k];
+      sheet.lineWidth = 4; sheet.strokeStyle = r.held ? "#5dff8f" : "#ff3b5c";
+      sheet.strokeRect(a - 5, b - 3, c - a + 10, d - b + 6);
+    });
     $("grip").textContent = r.held ? "指の下に駒が見えます。つかめています。" : "指の下に駒が見えません。つかみ直します。";
     return r.held;
   };
@@ -276,8 +264,8 @@ function start(sim, model, bin) {
     before.loadPgn(game.pgn());
     const m = game.move(move), robot = m.color === "b";
     playMove(sim, m, robot, r => {
-      placed++; sum += r.error;
-      if (!r.ok && !r.piece.square) { note = "取った駒をうまく置けなかったので、置き直しました。"; sim.put(r.piece, r.piece.slot); }
+      if (r.error !== undefined) { placed++; sum += r.error; }
+      if (!r.ok && !r.piece.square) { note = "取った駒が箱に入らなかったので、入れ直しました。"; sim.put(r.piece, r.piece.slot); }
       refresh();
     });
     sim.then(() => {
@@ -413,6 +401,7 @@ function start(sim, model, bin) {
   restore(store.get("pgn"));
   requestAnimationFrame(frame);
   shoot.read = read;
-  shoot.view = () => eye.open(photograph());
+  shoot.view = () => eyes.open(photograph());
+  shoot.photograph = photograph; shoot.lenses = lenses;
   return shoot;
 }
