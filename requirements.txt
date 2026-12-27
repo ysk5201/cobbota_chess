@@ -1,5 +1,6 @@
 PyYAML==6.0.5
 coal==3.0.3
+fast-simplification==0.2.0
 matplotlib==3.11.2
 networkx==3.7
 numpy==2.5.5

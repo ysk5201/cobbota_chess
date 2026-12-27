@@ -100,7 +100,7 @@ const server = http.createServer((q, r) => {
         sim.eyes.held = (tip, p) => {                            // カメラの把持確認の判定を、駒が本当に持ち上がっているかと比べる
           const said = held(tip, p), truth = sim.position(p)[2] > 0.05, k = truth ? "held" : "missed";
           out[k][1]++; if (said === truth) out[k][0]++;
-          out.change[k].push(Math.round((camera.side.change[0] + camera.side.change[1]) / 2));
+          out.change[k].push(Math.round(camera.side.share));
           return said;
         };
         const event = sim.onEvent;
@@ -130,7 +130,7 @@ const server = http.createServer((q, r) => {
         return out;
       }, seed * 77);
       console.log(`  撮影${r.shots}回、駒${r.seen}個、位置の誤差 平均${(r.sum / r.seen).toFixed(2)} 最大${r.worst.toFixed(2)} mm(${r.where})、見失い${r.lost}、1枚${(r.ms / r.shots).toFixed(0)} ms、置いた駒${r.placed} 最大のずれ${r.off.toFixed(2)} mm`);
-      const low = Math.min(...r.change.held), high = Math.max(...r.change.missed);
+      if (process.env.CHANGE) console.log(JSON.stringify(r.change)); const low = Math.min(...r.change.held), high = Math.max(...r.change.missed);
       console.log(`  カメラの把持確認: 持てた${r.held[1]}回のうち正解${r.held[0]}、空振り${r.missed[1]}回のうち正解${r.missed[0]}、駒の色に変わった割合 持てた時の最小${low}% 空振りの最大${high}%、${JSON.stringify(r.events)}`);
       console.log(`  読み取り${r.read}手、間違い${r.wrong.length}、2番目の候補との差の最小${r.margin.toFixed(0)}、1手${(r.readMs / r.read).toFixed(0)} ms`, r.wrong.slice(0, 5));
       if (out) for (const k of [0, 1]) fs.writeFileSync(`${out}/photo${seed}-${k}.png`, Buffer.from((await t.page.evaluate(k => document.getElementById("photo" + k).toDataURL(), k)).split(",")[1], "base64"));

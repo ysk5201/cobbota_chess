@@ -274,7 +274,7 @@ function start(sim, model, bin) {
   }
   shoot.before = () => { empty = photograph(); };
   shoot.held = (tip, piece) => {
-    const r = shoot.side = eyes.held(empty, photograph(), tip, piece.white);
+    const r = shoot.side = eyes.held(empty, photograph(), tip, { ...piece, grasp: model.pieces[piece.type].grasp });
     r.boxes.forEach(([a, b, c, d], k) => {
       const { sheet } = lenses[k];
       sheet.lineWidth = 4; sheet.strokeStyle = r.held ? "#5dff8f" : "#ff3b5c";

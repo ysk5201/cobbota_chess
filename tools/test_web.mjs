@@ -38,6 +38,7 @@ if (process.env.ROUTES) {
   const [part, parts] = process.env.ROUTES.split("/").map(Number);   // 1/4 のように分けて、並べて実行できる
   const squares = [..."abcdefgh"].flatMap(f => [..."12345678"].map(r => f + r)), tilts = {};
   let n = 0, fail = [], home = sim.at;
+  sim.pieces = [];
   for (const a of squares.filter((s, i) => i % (parts || 1) === part - 1)) {
     const to = [...squares.filter(b => b !== a).map(b => ({ name: b, at: [...squareXY(b), TOP] })), { name: "箱0", at: sim.traySlot(0) }, { name: "箱1", at: sim.traySlot(1) }];
     for (const b of to) for (const type of ["queen", "knight"]) {
@@ -45,11 +46,25 @@ if (process.env.ROUTES) {
       if (type === "knight" && b.at[2] === TOP && !jump) continue;
       sim.at = home; n++;
       // 置いてある位置のずれも含めて試す
-      try { const t = sim.chooseRoute({ type }, squareXY(a).map(v => v + (random() - 0.5) * 0.006), b.at, 0.012).tilt; const k = Math.round(Math.abs(t) * 57.3); tilts[k] = (tilts[k] ?? 0) + 1; }
+      try { const t = sim.chooseRoute({ type }, squareXY(a).map(v => v + (random() - 0.5) * 0.006), b.at).tilt; const k = Math.round(Math.abs(t) * 57.3); tilts[k] = (tilts[k] ?? 0) + 1; }
       catch { fail.push(`${type} ${a}→${b.name}`); }
     }
   }
   console.log(`軌道 ${n}通り、作れない ${fail.length}`, fail.slice(0, 20), "手の傾き(度)ごとの数", tilts, `1つ${((performance.now()) / n).toFixed(1)} ms`);
+  process.exit(fail.length ? 1 : 0);
+}
+// DENSE=1/1: 周りの8マスすべてに背の高い駒があっても、どのマスのどの駒にも指が入り、持ち上げて箱へ運べるか
+if (process.env.DENSE) {
+  const [part, parts] = process.env.DENSE.split("/").map(Number), fail = [];
+  let n = 0, least = 1, home = sim.at;
+  for (let k = part - 1; k < 64; k += parts) for (const wall of ["king", "queen", "rook"]) for (const type of Object.keys(model.pieces)) {
+    const f = k % 8, r = k >> 3, xy = [(f - 3.5) * SQ, (r - 3.5) * SQ];
+    sim.pieces = [-1, 0, 1].flatMap(a => [-1, 0, 1].map(b => [f + a, r + b])).filter(([a, b]) => (a !== f || b !== r) && a >= 0 && a < 8 && b >= 0 && b < 8)
+      .map(([a, b]) => ({ type: wall, slot: [(a - 3.5) * SQ, (b - 3.5) * SQ] }));
+    sim.at = home; n++;
+    try { least = Math.min(least, sim.chooseRoute({ type }, xy, sim.traySlot(xy[0] < 0 ? 1 : 0)).clear); } catch (e) { fail.push(`${type}@${"abcdefgh"[f]}${r + 1} 周り${wall}: ${e.message}`); }
+  }
+  console.log(`密集 ${n}通り、つかめない ${fail.length}、すき間の最小 ${(least * 1e3).toFixed(2)} mm`, fail.slice(0, 12));
   process.exit(fail.length ? 1 : 0);
 }
 let moves = 0, placed = 0, bad = 0, worst = 0, steps = 0, longest = 0;
@@ -65,6 +80,20 @@ const probe = () => {
   }
   all.delete?.();
 };
+// 指が、つかむ駒ではない駒に触れた回数
+let touched = 0;
+const nudge = () => {
+  const all = sim.d.contact, mine = sim.queue.length && sim.moving?.body;
+  for (let i = 0; i < sim.d.ncon; i++) {
+    const c = all.get(i), a = sim.m.geom_bodyid[c.geom1], b = sim.m.geom_bodyid[c.geom2], o = fingers.has(a) ? b : fingers.has(b) ? a : -1;
+    if (o === 0) events["触れた:盤か箱"] = (events["触れた:盤か箱"] ?? 0) + 1;
+    if (owner.has(o) && o !== mine) { touched++; events["触れた:" + owner.get(o)] = (events["触れた:" + owner.get(o)] ?? 0) + 1; }
+    c.delete?.();
+  }
+  all.delete?.();
+};
+// 読み違いをわざと入れるときは、直すかどうかの境目(5 mm)の判断に、測定誤差の分(1 mm)だけ幅がある
+const limit = process.env.FAULTS ? 6 : 5;
 const kinds = {}, start = performance.now();
 for (let g = 0; g < games; g++) {
   const game = new Chess();
@@ -86,7 +115,7 @@ for (let g = 0; g < games; g++) {
         if (!r.ok && process.env.FAULTS) events.dropped = (events.dropped ?? 0) + 1;   // 途中で落とすのは想定内。手の終わりに盤が直っていればよい
         else if (!r.ok) { bad++; console.log(`  失敗 対局${g} ${ply} ${move.san} ${r.piece.id} 誤差${r.error?.toFixed(1)} 傾き${r.tilt?.toFixed(0)} ${sim.position(r.piece).map(v => v.toFixed(3))}`); }
       });
-      while (sim.busy && n < 60000) { sim.step(); if (robot && ++n % 50 === 0) probe(); else if (!robot) n++; }
+      while (sim.busy && n < 60000) { sim.step(); if (robot && ++n % 50 === 0) { probe(); nudge(); } else if (!robot) n++; }
     } catch (e) { bad++; console.log(`  例外 対局${g} ${ply} ${move.san}: ${e.message}`); break; }
     assert(!sim.busy, "動作が終わらない");
     steps += n;
@@ -97,7 +126,7 @@ for (let g = 0; g < games; g++) {
       const p = sim.on(c.square), [x, y] = squareXY(c.square);
       if (!p) { bad++; console.log("  駒がない", c.square); continue; }
       const [px, py] = sim.position(p), off = Math.hypot(px - x, py - y) * 1e3;
-      if (off > 5 || sim.tilt(p) > 3) { bad++; console.log(`  ずれ 対局${g} ${ply} ${move.san}: ${p.id}@${c.square} ${off.toFixed(1)}mm ${sim.tilt(p).toFixed(0)}度`); sim.put(p, [x, y, TOP]); }
+      if (off > limit || sim.tilt(p) > 3) { bad++; console.log(`  ずれ 対局${g} ${ply} ${move.san}: ${p.id}@${c.square} ${off.toFixed(1)}mm ${sim.tilt(p).toFixed(0)}度`); sim.put(p, [x, y, TOP]); }
     }
   }
 }

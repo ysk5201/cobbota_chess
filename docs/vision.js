@@ -15,6 +15,7 @@ const KIND = { k: "king", q: "queen", b: "bishop", n: "knight", r: "rook", p: "p
 const REACH = 0.006;                                           // マスの中心からこの範囲を探す(m)
 const SEEN = 13;                                               // 輪郭の明暗差がこれより小さければ「見つからない」とする。試した範囲では、空きマスは8以下、駒は18以上
 const TILES = [[205, 137, 40], [33, 96, 73]];                   // 昼の明かりで写したときの、薄い色と濃い色のマスの色(仮)
+const HELD = 25;                                               // 持っていれば駒が写るはずの所のうち、駒の色に変わった割合がこれ(%)を超えたら、つかめたとする
 const BLOCK = 16, HAND = 6;                                    // 手を探す区画の大きさ(画素)と、手とみなす区画の数
 const { width: W, height: H, focal: FOCAL } = CAMERA, MIDU = W / 2 - 0.5, MIDV = H / 2 - 0.5;
 
@@ -318,25 +319,32 @@ export class Eyes {
     return { san: why ? null : best.san, why, hand, strange, margin, options: options.length - 1, ms: performance.now() - start };
   }
 
-  // つかむ前(before)と持ち上げた後(after)の画像を比べ、指先のすぐ下に、持つはずの色の駒が現れたかを調べる。tipは関節の角度からわかる指先の位置
-  held(before, after, tip, white) {
+  // つかむ前(before)と持ち上げた後(after)の画像を比べ、持っていれば駒が写るはずの所が、駒の色に変わったかを調べる。
+  // tipは関節の角度からわかる指先の位置。pieceは {type, white, grasp: 駒の底から指先までの高さ}
+  held(before, after, tip, piece) {
     if (!this.views) return { held: false, change: [0, 0], boxes: [] };
-    const change = [], boxes = [];
-    // 斜め上から見るので、指先の角が下にはみ出して写る。それより下の、持った駒の底が写る所を見る
+    const change = [], boxes = [], { white, grasp } = piece;
+    let hits = 0, all = 0;
+    // 駒の色か。駒は、影になっても盤や紙ほど色味がつかない
+    const own = c => { const most = Math.max(...c), least = Math.min(...c); return white ? least > 58 && most - least < 0.45 * most : most < 95 && most - least < 0.35 * most + 8; };
     this.views.forEach((view, c) => {
-      const [u0, v0] = view.project(tip[0], tip[1], tip[2] - 0.0125), v1 = view.project(tip[0], tip[1], tip[2] - 0.0195)[1], half = 0.005 * FOCAL / 0.75;
-      const box = [u0 - half, v0, u0 + half, v1].map(Math.round);
+      const lift = tip[2] - grasp - TOP, shape = ringsOf((x, y, z) => view.project(x, y, z + lift), this.shapes[piece.type], white, tip[0], tip[1]);
+      // 斜め上から見るので、指先の角が下にはみ出して写る。それより下の、駒の輪郭の内側だけを見る
+      const edge = [0, 1, 2, 3].map(k => (k < 2 ? Math.min : Math.max)(...shape.boxes.map(b => b[k])));
+      const box = [edge[0], Math.max(edge[1], view.project(tip[0], tip[1], tip[2] - 0.0125)[1]), edge[2], edge[3]].map(Math.round);
       let n = 0, hit = 0;
       for (let v = box[1]; v <= box[3]; v++)
-        for (let u = box[0]; u <= box[2]; u++, n++) {
+        for (let u = box[0]; u <= box[2]; u++) {
+          if (!inside(shape, [u, v])) continue;
           const i = (v * W + u) * 4, of = image => view.gain.map((g, k) => image.data[i + k] * g), a = of(before[c]), b = of(after[c]), diff = Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]);
-          // 指の影が動いただけでも画像は変わるので、変わったうえに駒の色になった画素だけを数える
-          const most = Math.max(...b), least = Math.min(...b);
-          if (diff > 60 && (white ? least > 58 && most - least < 0.45 * most : most < 95 && most - least < 0.35 * most + 8)) hit++;   // 駒は、影になっても盤や紙ほど色味がつかない
+          if (own(a)) continue;                                // 前から駒の色だった所(後ろにある同じ色の駒など)では、判断できない
+          n++;
+          if (diff > 60 && own(b)) hit++;                      // 指の影が動いただけでも画像は変わるので、変わったうえに駒の色になった画素だけを数える
         }
-      change.push(100 * hit / n);
+      change.push(100 * hit / Math.max(1, n)); hits += hit; all += n;
       boxes.push(box);
     });
-    return { held: (change[0] + change[1]) / 2 > 30, change, boxes };
+    const share = 100 * hits / Math.max(1, all);
+    return { held: share > HELD, share, change, boxes };
   }
 }

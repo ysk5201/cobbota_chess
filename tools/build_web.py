@@ -1,8 +1,7 @@
 """体験ページ(docs/)用のモデルを作る。元はアームの公式メッシュ(Apache 2.0)とチェスモデル。
 
 公式グリッパのメッシュはGPLなので配布せず、外形寸法だけを合わせた回転体で代用する。
-実機用の指と駒は、寸法の一部しかわかっていない。わからない所は「仮」と書いた値で作り、
-本物の形(finger_chess/ と pieces/)が届いたら差し替える。
+指と駒は、実機用に印刷するSTL(assets/cobotta_chess_parts/)をそのまま使う。
 """
 import json
 import sys
@@ -17,17 +16,19 @@ warnings.filterwarnings("ignore", category=DeprecationWarning)
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "reachability"))
 from cobotta import ARM_JOINTS, ARM_LINKS, Cobotta, merged_urdf, xyz  # noqa: E402
-from gripping import MODELS, PIECES                                                # noqa: E402
 
 OUT = ROOT / "docs/models"
-# 実機の資料にある値(mm)
-TIP = 130                                                       # J6の面から指先まで
-FINGER_LENGTH, NARROW, RUBBER = 93.9, 70, (10, 1, 30)           # 指の全長、細い部分の長さ、ゴムの幅・厚さ・長さ
-HEIGHT = {"king": 62, "queen": 56, "bishop": 46, "knight": 39, "rook": 36, "pawn": 33}
+PARTS = ROOT / "assets/cobotta_chess_parts"
+TIP = 130                                                       # J6の面から指先まで(mm)
+RUBBER = (10, 1, 30, 0.25)                                      # 指に貼るゴムの幅、厚さ、長さと、指が閉じたときの中央の面からのすき間
 VMAX = np.radians([23, 22, 42, 42, 42, 64])                     # 関節の速度の上限
+# つかむときの指先の高さ(駒の底から)。実機用の計画の値(pieces/classic_profiles.py の GRASP_TIP)
+GRASP = {"king": 35.9, "queen": 36.5, "bishop": 24.1, "knight": 11.4, "rook": 22.7, "pawn": 20.2}
+PIECES = list(GRASP)
+HEAD, CROSS = (1.11, 18.55), (3.1, 51.31)                       # ナイトの頭を載せる所(軸からのずれと高さ)、キングの十字の厚さと差し込む高さ
+FACES = 3000                                                    # 1部品の面の数の上限
 # 仮の値
-NARROW_SIZE, WIDE_SIZE = (10, 5), (14, 9)                       # 指の細い部分と根元の、幅と厚さ(mm)
-WIDEN = 1.5                                                     # 駒の太さ。元の22 mmマス用を何倍にするか(キングの底で直径25.5 mm)
+DENSITY = 1.24e-3                                               # g/mm^3。PLAを中まで詰めて刷ったとき。実際の重さは量っていない
 
 
 def gripper_body():
@@ -37,17 +38,65 @@ def gripper_body():
 
 
 def fingers():
-    """内側の面をy=0とする指と、つかむ面のゴム。原点は手の取付面。"""
-    def box(size, z0, z1, y0):
-        b = trimesh.creation.box((size[0], size[1], z1 - z0))
-        return b.apply_translation((0, y0 + size[1] / 2, (z0 + z1) / 2))
-    w, t, length = RUBBER
-    left = trimesh.util.concatenate([box(NARROW_SIZE, TIP - NARROW, TIP, t),
-                                     box(WIDE_SIZE, TIP - FINGER_LENGTH, TIP - NARROW, t)]).apply_scale(1e-3)
-    pad = box((w, t), TIP - length, TIP, 0).apply_scale(1e-3)
+    """本物の指と、つかむ面のゴム。原点は手の取付面、y=0は指が閉じたときの中央の面。"""
+    w, t, length, gap = RUBBER
+    left = trimesh.load_mesh(PARTS / "chess_finger_130.stl")
+    left.apply_transform(trimesh.transformations.rotation_matrix(np.pi, (0, 1, 0))).apply_translation((0, 0, TIP)).apply_scale(1e-3)
+    pad = trimesh.creation.box((w, t, length)).apply_translation((0, gap + t / 2, TIP - length / 2)).apply_scale(1e-3)
     turn = trimesh.transformations.rotation_matrix(np.pi, (0, 0, 1))
     return {"left_finger": left, "right_finger": left.copy().apply_transform(turn),
             "left_pad": pad, "right_pad": pad.copy().apply_transform(turn)}
+
+
+def piece(name):
+    """印刷した部品を組み立てた駒(mm)。ナイトの顔とキングの十字の面は+xを向く。"""
+    def load(part):
+        return trimesh.load_mesh(PARTS / f"{part}.stl")
+
+    def placed(mesh, rows, move):
+        m = np.eye(4)
+        m[:3, :3], m[:3, 3] = rows, move
+        return mesh.apply_transform(m)
+    parts = [load(name)]
+    if name == "knight":                                        # 寝かせて印刷した左右の半分を起こして、貼り合わせる
+        parts += [placed(load("knight_head_right"), [[-1, 0, 0], [0, 0, 1], [0, 1, 0]], (-HEAD[0], 0, HEAD[1])),
+                  placed(load("knight_head_left"), [[1, 0, 0], [0, 0, -1], [0, 1, 0]], (-HEAD[0], 0, HEAD[1]))]
+    if name == "king":
+        parts.append(placed(load("king_cross"), [[0, 0, 1], [1, 0, 0], [0, 1, 0]], (-CROSS[0] / 2, 0, CROSS[1])))
+    return parts
+
+
+def cuts(parts, step=0.5):
+    """高さごとの輪切り。(高さ, 軸からの最大の距離, xの半幅, xの中央, yの半幅)の列"""
+    whole, rows = trimesh.util.concatenate(parts), []
+    for z in np.arange(step / 2, whole.bounds[1, 2], step):
+        p = whole.section(plane_origin=(0, 0, z), plane_normal=(0, 0, 1)).vertices
+        lo, hi = p.min(0), p.max(0)
+        rows.append((z, np.hypot(p[:, 0], p[:, 1]).max(), (hi[0] - lo[0]) / 2, (hi[0] + lo[0]) / 2, (hi[1] - lo[1]) / 2))
+    return np.array(rows)
+
+
+def solids(name, rows, step=0.5):
+    """物理計算に使う簡単な形。太さの変化が1 mm以内の所をまとめて、円柱を積み重ねる。ナイトの頭と十字は箱、ポーンの頭は球"""
+    flat = {"knight": HEAD[1], "king": CROSS[1]}.get(name, 1e9)
+    ball = 20.6 if name == "pawn" else 1e9                      # ここから上が球(襟のすぐ上)
+    out, i = [], 0
+    while i < len(rows) and rows[i, 0] < ball:
+        j, boxy = i + 1, rows[i, 0] > flat
+        while j < len(rows) and rows[j, 0] < ball and (rows[j, 0] > flat) == boxy and np.ptp(rows[i:j + 1, 1]) < (2 if boxy else 1):
+            j += 1
+        half, mid, big = (j - i) * step / 2, (rows[i, 0] + rows[j - 1, 0]) / 2, rows[i:j].max(0)
+        if boxy:
+            out.append({"type": "box", "size": [big[2], big[4], half], "pos": [rows[i:j, 3].mean(), 0, mid]})
+        else:
+            out.append({"type": "cylinder", "size": [big[1], half], "pos": [0, 0, mid]})
+        i = j
+    if name == "pawn":
+        radius, top = rows[rows[:, 0] > ball, 1].max(), rows[-1, 0] + step / 2
+        out.append({"type": "sphere", "size": [radius], "pos": [0, 0, top - radius]})
+    for g in out:
+        g["size"], g["pos"] = [(np.array(g[k]) / 1e3).round(7).tolist() for k in ("size", "pos")]
+    return out
 
 
 def band(base):
@@ -65,11 +114,20 @@ def main():
     parts["gripper"] = gripper_body()
     parts["band"] = band(robot.meshes["base_link"])
     parts |= fingers()
-    tall = {}
+    pieces = {}
     for n in PIECES:
-        mesh = trimesh.load_mesh(MODELS / f"meshes/{n}.stl")
-        tall[n] = HEIGHT[n] / mesh.bounds[1, 2]
-        parts[n] = mesh.apply_scale([WIDEN / 1e3, WIDEN / 1e3, tall[n] / 1e3])
+        made = piece(n)
+        solid = trimesh.util.concatenate(made)
+        solid.density = DENSITY / 1e3                           # kg/mm^3
+        rows = cuts(made)
+        above = rows[rows[:, 0] > GRASP[n]]
+        pieces[n] = {"mass": float(solid.mass), "com": (solid.center_mass / 1e3).round(7).tolist(),
+                     "inertia": np.diag(solid.moment_inertia * 1e-6).tolist(), "geoms": solids(n, rows),
+                     "height": round(float(solid.bounds[1, 2]) / 1e3, 5), "grasp": GRASP[n] / 1e3,
+                     "grip": round(float(above[:, 1].max()) / 1e3, 5),          # 指が当たる所の、軸からの距離
+                     "profile": (rows[1::2, 1] / 1e3).round(5).tolist()}         # 高さ1 mmごとの太さ。指が隣の駒に触れないかを調べる
+        # 表示と輪郭の計算用に、面の数を減らす
+        parts[n] = trimesh.util.concatenate([m.simplify_quadric_decimation(face_count=FACES) if len(m.faces) > FACES else m for m in made]).apply_scale(1e-3)
     blob, meshes = [], {}
     at = 0
     for name, mesh in parts.items():
@@ -81,30 +139,11 @@ def main():
         at += len(blob[-1])
     urdf = ET.fromstring(merged_urdf("long"))
     joints = {j.get("name"): j for j in urdf.findall("joint")}
-    pieces = {}
-    for n in PIECES:
-        link = ET.parse(MODELS / f"urdf/white_{n}.urdf").getroot().find("link")
-        inertial = link.find("inertial")
-        geoms = []
-        for c in link.findall("collision"):
-            shape = c.find("geometry")[0]
-            size = ([float(shape.get("radius")), float(shape.get("length")) / 2] if shape.tag == "cylinder"
-                    else [v / 2 for v in map(float, shape.get("size").split())])
-            stretch = [WIDEN, tall[n]] if shape.tag == "cylinder" else [WIDEN, WIDEN, tall[n]]
-            geoms.append({"type": shape.tag, "size": [a * b for a, b in zip(size, stretch)],
-                          "pos": (xyz(c.find("origin")) * [WIDEN, WIDEN, tall[n]]).tolist()})
-        above = parts[n].vertices[parts[n].vertices[:, 2] > 0.0115]
-        # 太さと高さを変えた分だけ、質量と慣性も変える(同じ材料で刷ると考える)
-        gain = WIDEN**2 * tall[n]
-        ixx, iyy, izz = (float(inertial.find("inertia").get(k)) for k in ("ixx", "iyy", "izz"))
-        inertia = [gain * ((i - izz / 2) * tall[n]**2 + izz / 2 * WIDEN**2) for i in (ixx, iyy)] + [gain * izz * WIDEN**2]
-        pieces[n] = {"mass": gain * float(inertial.find("mass").get("value")),
-                     "com": (xyz(inertial.find("origin")) * [WIDEN, WIDEN, tall[n]]).tolist(),
-                     "inertia": inertia,
-                     "geoms": geoms, "height": float(parts[n].bounds[1, 2]),
-                     "radius": float(np.hypot(above[:, 0], above[:, 1]).max())}   # 指が入る高さより上での太さ
+    # 指を箱に分けた形。もとの原点は標準の指の先(J6から60 mm)
+    boxes = json.loads((PARTS / "collision_130.json").read_text())["left_finger"]["boxes"]
+    slabs = [{"pos": [v / 1e3 for v in (x, y, z + 60)], "size": [v / 2e3 for v in size]} for x, y, z, *size in boxes]
     data = {
-        "meshes": meshes, "pieces": pieces,
+        "meshes": meshes, "pieces": pieces, "finger": slabs, "gap": 2 * RUBBER[3] / 1e3,
         "joints": [{"pos": xyz(joints[j].find("origin")).tolist(), "axis": np.abs(xyz(joints[j].find("axis"))).tolist(),
                     "lower": float(lo), "upper": float(hi), "vmax": v}
                    for j, lo, hi, v in zip(ARM_JOINTS, robot.lower, robot.upper, VMAX.tolist())],
