@@ -61,6 +61,12 @@ function start(sim, model, bin) {
   sun.target.position.set(0, 0.05, 0);
   const fill = new THREE.HemisphereLight(0xdcebff, 0x5a6a78, 1.5);
   scene.add(sun, sun.target, fill);
+  // 部屋の明かり: 光の来る向き、色と強さ、まわりからの光
+  const rooms = { day: [[-0.5, -0.45, 0.95], 0xfff4e4, 2.6, 0xdcebff, 1.5], evening: [[-0.85, 0.1, 0.55], 0xffbf85, 2.4, 0xc4d0ff, 0.9], dim: [[0.25, -0.1, 1.05], 0xffe9cc, 0.7, 0xffeedd, 0.45] };
+  const light = name => {
+    const [at, warm, strong, sky, soft] = rooms[name];
+    sun.position.set(...at); sun.color.set(warm); sun.intensity = strong; fill.color.set(sky); fill.intensity = soft;
+  };
 
   const geometry = name => {
     const { offset, vertices } = model.meshes[name];
@@ -117,6 +123,23 @@ function start(sim, model, bin) {
     moving.push([m, p.body]);
   }
 
+  // 人の手と腕。原点は、駒をつまむ指先
+  const hand = new THREE.Group();
+  {
+    const skin = material([0xe8b896, 0xc68863, 0x8a5a3c][Math.floor(Math.random() * 3)], 0.7), sleeve = material([0x3c4654, 0xb8c0c8, 0x7a2e3a][Math.floor(Math.random() * 3)], 0.9);
+    const limb = (a, b, r, m) => {
+      const p = new THREE.Vector3(...a), q = new THREE.Vector3(...b), o = new THREE.Mesh(new THREE.CapsuleGeometry(r, p.distanceTo(q), 6, 14), m);
+      o.position.copy(p).add(q).multiplyScalar(0.5);
+      o.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), q.sub(p).normalize());
+      o.castShadow = o.receiveShadow = true; hand.add(o);
+    };
+    limb([0.009, 0, 0.004], [0.022, -0.03, 0.05], 0.008, skin); limb([-0.009, 0.002, 0.004], [-0.02, -0.045, 0.045], 0.009, skin);
+    for (const [i, x] of [0.012, -0.006, -0.022].entries()) limb([x, -0.012 - i * 0.008, 0.022 + i * 0.004], [x * 1.3, -0.045, 0.062], 0.008, skin);
+    limb([0.012, -0.06, 0.06], [-0.012, -0.06, 0.06], 0.024, skin); limb([0, -0.075, 0.066], [0, -0.13, 0.082], 0.024, skin);
+    limb([0, -0.15, 0.088], [0, -0.45, 0.17], 0.036, sleeve);
+  }
+  scene.add(hand);
+
   // マスの印: 選んだ駒、行けるマス、直前の手、キーボードの位置
   const tile = new THREE.PlaneGeometry(SQ, SQ), dot = new THREE.CircleGeometry(0.0052, 24), ring = new THREE.RingGeometry(0.0135, 0.0162, 40);
   const flat = (color, opacity) => new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false });
@@ -168,6 +191,8 @@ function start(sim, model, bin) {
   // 計算結果の位置と向きを、3Dの部品に写す
   const pose = () => {
     const { xpos, xmat } = sim.d;
+    hand.visible = sim.hand !== null;
+    if (sim.hand) hand.position.set(...sim.hand);
     for (const [o, b] of moving) {
       const p = b * 3, r = b * 9;
       o.matrix.set(xmat[r], xmat[r + 1], xmat[r + 2], xpos[p], xmat[r + 3], xmat[r + 4], xmat[r + 5], xpos[p + 1], xmat[r + 6], xmat[r + 7], xmat[r + 8], xpos[p + 2], 0, 0, 0, 1);
@@ -176,31 +201,49 @@ function start(sim, model, bin) {
   };
 
   // ---- 斜めカメラ2台 ----
-  const { width: W, height: H } = CAMERA, slices = {}, raw = new Uint8Array(W * H * 4), slip = d => (Math.random() * 2 - 1) * d;
+  const { width: W, height: H } = CAMERA, slices = {}, BW = W + 160, BH = H + 120, raw = new Uint8Array(BW * BH * 4), slip = d => (Math.random() * 2 - 1) * d;
   for (const type of Object.keys(model.pieces)) {
     const { offset, vertices } = model.meshes[type];
     slices[type] = slicesOf(new Float32Array(bin, offset, vertices * 6), 6);
   }
-  const eyes = new Eyes(slices), target = new THREE.WebGLRenderTarget(W, H, { samples: 4, colorSpace: THREE.SRGBColorSpace });
+  const eyes = new Eyes(slices), target = new THREE.WebGLRenderTarget(BW, BH, { samples: 4, colorSpace: THREE.SRGBColorSpace });
   // 取り付けの狂い: 位置±10 mm、向き約±1度。画像処理には知らせず、マス目から求めさせる
   const lenses = CAMERA.spots.map((at, i) => {
-    const c = new THREE.PerspectiveCamera(2 * Math.atan(H / 2 / CAMERA.focal) * 180 / Math.PI, W / H, 0.05, 4);
+    // レンズの狂い: 焦点距離±1.5%、ゆがみ(C920程度を見込んだ幅)、色の偏り±8%。これも知らせない
+    const focal = CAMERA.focal * (1 + slip(0.015)), bend = [slip(0.12), slip(0.08)], tint = [1 + slip(0.08), 1, 1 + slip(0.08)];
+    const c = new THREE.PerspectiveCamera(2 * Math.atan(BH / 2 / focal) * 180 / Math.PI, BW / BH, 0.05, 4);
+    const warp = new Float32Array(W * H * 2);                   // ゆがんだ画像の各画素が、ゆがみのない画像のどこに当たるか
+    for (let v = 0, k = 0; v < H; v++)
+      for (let u = 0; u < W; u++) {
+        const x = (u - W / 2 + 0.5) / focal, y = (v - H / 2 + 0.5) / focal;
+        let a = x, b = y;
+        for (let i = 0; i < 5; i++) { const r = a * a + b * b, s = 1 + bend[0] * r + bend[1] * r * r; a = x / s; b = y / s; }
+        warp[k++] = a * focal + BW / 2 - 0.5; warp[k++] = b * focal + BH / 2 - 0.5;
+      }
     c.up.set(slip(0.015), slip(0.015), 1);
     c.position.set(...at.map(v => v + slip(0.01)));
     c.lookAt(slip(0.01), slip(0.01), TOP + slip(0.01));
-    return { c, sheet: $("photo" + i).getContext("2d") };
+    return { c, warp, tint, sheet: $("photo" + i).getContext("2d") };
   });
-  let seen = 0, off = 0, empty = null, regrips = 0;
+  let idle = 0, seen = 0, off = 0, empty = null, regrips = 0;
   function photograph() {
     pose();
     marks.visible = names.visible = false;                      // 人のための印は写さない
-    const images = lenses.map(({ c, sheet }) => {
+    const images = lenses.map(({ c, warp, tint, sheet }) => {
       const image = new ImageData(W, H);
       renderer.setRenderTarget(target);
       renderer.render(scene, c);
-      renderer.readRenderTargetPixels(target, 0, 0, W, H, raw);
-      for (let v = 0; v < H; v++) image.data.set(raw.subarray((H - 1 - v) * W * 4, (H - v) * W * 4), v * W * 4);
-      for (let i = 0; i < image.data.length; i++) if (i % 4 !== 3) image.data[i] += (Math.random() + Math.random() - 1) * 12;   // 撮像素子のノイズ
+      renderer.readRenderTargetPixels(target, 0, 0, BW, BH, raw);
+      let bright = 0, n = 0;
+      for (let i = 1; i < raw.length; i += 404, n++) bright += raw[i];
+      const auto = Math.max(0.6, Math.min(2.5, 88 / (bright / n + 1))), noise = 12 * Math.max(1, auto);   // 自動露出。暗いとノイズも増える
+      for (let i = 0, k = 0; i < image.data.length; i += 4) {
+        const u = warp[k++], v = warp[k++], a = Math.max(0, Math.min(BW - 2, Math.floor(u))), b = Math.max(0, Math.min(BH - 2, Math.floor(v))), f = u - a, g = v - b;
+        const p = ((BH - 1 - b) * BW + a) * 4, q = p - BW * 4;  // WebGLの画像は下の行から並んでいる
+        for (let j = 0; j < 3; j++)
+          image.data[i + j] = ((raw[p + j] * (1 - f) + raw[p + 4 + j] * f) * (1 - g) + (raw[q + j] * (1 - f) + raw[q + 4 + j] * f) * g) * auto * tint[j] + (Math.random() + Math.random() - 1) * noise;
+        image.data[i + 3] = 255;
+      }
       sheet.putImageData(image, 0, 0);
       return image;
     });
@@ -243,6 +286,7 @@ function start(sim, model, bin) {
     if (name === "help") note = "3回つかめないか、駒が見つからなかったので、人に置いてもらいました。";
     if (name === "moved") note = "動いてしまった駒を、人に直してもらいました。";
   };
+  $("rest").onclick = () => { sim.rest = !sim.rest; $("rest").setAttribute("aria-pressed", sim.rest); idle = 0; };
   $("fault").onclick = () => { sim.fault = !sim.fault; $("fault").setAttribute("aria-pressed", sim.fault); };
 
   // ---- 対局 ----
@@ -254,7 +298,9 @@ function start(sim, model, bin) {
     ticket++; thinking = false; picked = null;
     game = new Chess();
     if (pgn) try { game.loadPgn(pgn); } catch { game = new Chess(); }
+    $("rest").setAttribute("aria-pressed", false);
     sim.reset(game.board());
+    eyes.remember(photograph());
     refresh();
     if (game.turn() === "b" && !game.isGameOver()) reply();
   }
@@ -268,15 +314,23 @@ function start(sim, model, bin) {
       if (!r.ok && !r.piece.square) { note = "取った駒が箱に入らなかったので、入れ直しました。"; sim.put(r.piece, r.piece.slot); }
       refresh();
     });
-    sim.then(() => {
+    let tries = 0;
+    const settle = () => {
       if (!robot) {                                             // ロボットには手を知らせず、画像から読み取らせる
         const r = read(before);
+        if (r.hand || (r.san !== m.san && ++tries < 3)) {       // 手が写っている間は待って撮り直す。それ以外の理由なら3回まで
+          $("read").textContent = `${r.why}。撮り直します。`;
+          return watch(0.4);
+        }
         $("read").textContent = r.san === m.san ? `あなたの手を${m.san}と読み取りました(${r.options}通りの候補から、${Math.round(r.ms)}ミリ秒)。`
           : `あなたの手${m.san}を読み取れませんでした(${r.san ? r.san + "と判断" : r.why})。正しい手を教えて続けます。`;
       }
       if (!robot && !game.isGameOver()) reply();
       refresh();
-    });
+    };
+    // 人の手が離れるのを待たずに撮り始める(eager)
+    const watch = time => sim.queue.push({ eager: true, start: () => [{ label: sim.rest ? "手が離れるのを待っています" : "カメラで、あなたの手を読み取っています", time, end: settle }] });
+    if (robot) sim.then(settle); else watch(0);
     store.set("pgn", game.pgn());
     refresh();
   }
@@ -310,6 +364,7 @@ function start(sim, model, bin) {
     $("doing").textContent = [note, body].filter(Boolean).join(" ");
     $("count").textContent = `${placed}個`;
     $("error").textContent = placed ? `${(sum / placed).toFixed(1)} mm` : "-";
+    $("rest").disabled = !myTurn() && !sim.rest;
     $("undo").disabled = !game.history().length;
     const h = game.history(), rows = [];
     for (let i = 0; i < h.length; i += 2) {
@@ -368,6 +423,8 @@ function start(sim, model, bin) {
     store.set("pgn", game.pgn());
     restore(game.pgn());
   };
+  const room = v => { light(v); store.set("light", v); press("light", v); if (!sim.hand && !sim.busy) eyes.remember(photograph()); };
+  $("light").onclick = e => e.target.dataset.v && room(e.target.dataset.v);
   let speed = +(store.get("speed") ?? 2);
   $("speed").onclick = e => { if (e.target.dataset.v) { speed = +e.target.dataset.v; store.set("speed", speed); press("speed", String(speed)); } };
   press("speed", String(speed));
@@ -376,7 +433,7 @@ function start(sim, model, bin) {
   $("level").onchange = () => store.set("level", $("level").value);
 
   // ---- 毎フレーム ----
-  let before = performance.now(), owed = 0, shown = "", idle = 0;
+  let before = performance.now(), owed = 0, shown = "";
   const frame = now => {
     owed = Math.min(0.25, owed + Math.min(0.05, (now - before) / 1e3) * speed);
     before = now;
@@ -398,10 +455,12 @@ function start(sim, model, bin) {
     renderer.render(scene, camera);
     requestAnimationFrame(frame);
   };
+  const kept = store.get("light"), first = rooms[kept] ? kept : "day";
+  light(first); press("light", first);
   restore(store.get("pgn"));
   requestAnimationFrame(frame);
   shoot.read = read;
   shoot.view = () => eyes.open(photograph());
-  shoot.photograph = photograph; shoot.lenses = lenses;
+  shoot.photograph = photograph; shoot.lenses = lenses; shoot.light = light; shoot.remember = () => eyes.remember(photograph());
   return shoot;
 }

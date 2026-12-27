@@ -51,6 +51,8 @@ progress{width:min(280px,70vw);height:8px;accent-color:#fff}
   <figure><div class="pair"><canvas id="photo0" width="960" height="720" role="img" aria-label="左前のカメラの画像。見つけた駒に輪郭と十字の印が付く"></canvas><canvas id="photo1" width="960" height="720" role="img" aria-label="右前のカメラの画像。見つけた駒に輪郭と十字の印が付く"></canvas></div>
     <figcaption><strong>左前と右前のカメラ</strong> <span id="read">あなたが指すと撮影し、どの手かを読み取ります。</span> <span id="seen"></span> <span id="grip">駒を持ち上げるたびに、つかめたかを確かめます。</span> <span id="again"></span></figcaption></figure>
   <div class="row"><button id="fault" aria-pressed="false">次の1回、わざと空振りさせる</button></div>
+  <div class="row"><button id="rest" aria-pressed="false">手を盤の上に置いたままにする</button></div>
+  <fieldset><legend>部屋の明かり</legend><div class="row" id="light"><button data-v="day">昼</button><button data-v="evening">夕方</button><button data-v="dim">暗め</button></div></fieldset>
   <fieldset><legend>時間の進み方</legend><div class="row" id="speed"><button data-v="1">実速</button><button data-v="2">2倍</button><button data-v="5">5倍</button></div></fieldset>
   <fieldset><legend>見る位置</legend><div class="row" id="cam"><button data-v="seat">席</button><button data-v="side">横</button><button data-v="top">上</button></div></fieldset>
   <div><label for="level">ロボットの強さ</label><div class="row"><select id="level"><option value="easy">やさしい</option><option value="normal">ふつう</option></select></div></div>
@@ -62,7 +64,8 @@ progress{width:min(280px,70vw);height:8px;accent-color:#fff}
     <p>あなたが選んだ手は、ロボットには知らせません。ロボットは、指す前の局面と2枚の画像を比べて手を読み取ります。</p>
     <p>あなたの駒は、マスの中心から最大3 mmずらして置いています。ロボットは盤のマス目からカメラの位置を求め、駒の輪郭を探してつかみます。</p>
     <p>駒を持ち上げるたびに、指の開きと、つかむ前と後の画像で確かめます。つかめていなければ、見直してやり直します。</p>
-    <p>実機と違う点: カメラの画像は3Dの映像から作ったもので、レンズのゆがみは入れていません。あなたの駒とポーンの昇格は、物理を使わずに動かします。質量や摩擦は推定値で、グリッパ本体の形は簡略化しています。</p>
+    <p>手が写っている間は、ロボットは手を読み取らずに待ちます。ロボットが動き始めた後の手は見ていないので、実機では腕の届く範囲に手を入れないでください。</p>
+    <p>実機と違う点: カメラの画像は3Dの映像から作っています。レンズのゆがみ、色の偏り、ノイズは入れましたが、つや、ピントのぼけ、映り込みは実物と違います。あなたの駒とポーンの昇格は、物理を使わずに動かします。質量や摩擦は推定値で、グリッパ本体の形は簡略化しています。</p>
     <p>デンソーウェーブの公式ページではありません。<a href="LICENSES.txt">使用しているソフトとモデル</a></p>
   </details>
 </aside>

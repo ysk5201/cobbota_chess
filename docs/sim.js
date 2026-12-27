@@ -13,6 +13,7 @@ const LOOSE = 0.003;          // 人が置く駒の、マスの中心からの�
 const HOLD = 0.012, OVER = 0.062 + 0.008 + HOLD, SPEED = 1;    // つかむ高さと運ぶ高さ(指先、盤の上から)。運ぶ駒の底が、キングの頭より8 mm上を通る
 const HOME = { p: [0.17, 0, 0.2], tilt: 0, spin: 0 };           // 待つ位置(ロボット座標)。ここにいる間は、2台のカメラから盤全体が見える
 const VIA = [0.235, 0];                                         // まっすぐ行けないときに経由する所
+const REST = [0.03, -0.06, 0.05], AWAY = -0.75;                 // 手を置いたままにする所と、カメラに写らない所まで引いた位置
 const FINGER = { half: 0.005, thick: 0.006 };                   // 指の幅の半分と厚さ(仮)
 const f = v => v.map(x => +x.toFixed(9)).join(" ");
 
@@ -110,6 +111,8 @@ export class Sim {
     this.at = { ...HOME, q: this.home };                        // 予定の終わりでの、指先の位置と向き、関節角
     this.home.forEach((v, i) => { this.d.qpos[i] = v; this.d.ctrl[i] = v; });
     for (const p of this.pieces) { p.square = p.home; p.out = p.boxed = false; p.slot = null; }
+    this.hand = null;                                           // 人の手(つまむ指先)の位置。盤のそばに無ければnull
+    this.rest = false;                                          // 手を盤の上に置いたままにするか
     this.belief = new Map();
     if (board) this.arrange(board);
     else for (const p of this.pieces) if (p.square) this.put(p, this.loose([...squareXY(p.square), TOP]));
@@ -347,10 +350,10 @@ export class Sim {
 
   // 人の手の代わりに、駒を持ち上げて動かす(物理ではなく位置を直接動かす)
   handMove(p, to, time, done) {
-    this.hands.push({ p, from: this.position(p), to, time, t: 0, done });
+    this.hands.push({ p, to, time, t: -0.35, done });
   }
 
-  get busy() { return this.queue.length > 0 || this.hands.length > 0; }
+  get busy() { return this.queue.length > 0 || this.hands.length > 0 || (this.hand !== null && !this.rest); }
   get label() { return this.steps?.[0]?.label ?? ""; }
 
   step() {
@@ -358,13 +361,25 @@ export class Sim {
     const h = this.hands[0];
     if (h) {
       h.t += dt;
+      if (h.t < 0) {                                            // 手を伸ばす
+        this.reachOut(this.above(h.p), h.t + 0.35 + dt);
+        this.mj.mj_step(this.m, this.d);
+        return;
+      }
+      h.from ??= this.position(h.p);
       const u = Math.min(1, h.t / h.time), ease = v => { v = Math.max(0, Math.min(1, v)); return 3 * v * v - 2 * v ** 3; };
       const s = ease((u - 0.25) / 0.5), up = 0.08 * (ease(u / 0.25) - ease((u - 0.75) / 0.25));   // 真上に上げてから運ぶ
       this.put(h.p, [h.from[0] + (h.to[0] - h.from[0]) * s, h.from[1] + (h.to[1] - h.from[1]) * s,
         h.from[2] + (h.to[2] - h.from[2]) * s + up]);
+      this.hand = [h.from[0] + (h.to[0] - h.from[0]) * s, h.from[1] + (h.to[1] - h.from[1]) * s, h.from[2] + (h.to[2] - h.from[2]) * s + up + this.model.pieces[h.p.type].height * 0.8];
       if (u === 1) { this.hands.shift(); h.done?.(); }
+    } else if (this.rest) this.reachOut(REST, 0.2);
+    else if (this.hand) {                                       // 手を引く
+      this.hand[2] = Math.min(0.12, this.hand[2] + 0.4 * dt);
+      if (this.hand[2] > 0.08) this.hand[1] -= 0.9 * dt;
+      if (this.hand[1] < AWAY) this.hand = null;
     }
-    if (this.queue.length && !this.hands.length) {
+    if (this.queue.length && !this.hands.length && (!this.hand || this.queue[0].eager)) {   // ロボットは、人の手が離れてから動く
       if (!this.steps) { this.steps = this.queue[0].start(); this.t = 0; }
       const s = this.steps[0];
       if (s.path) s.path.at(this.t).forEach((v, i) => { this.d.ctrl[i] = v; });
@@ -381,6 +396,13 @@ export class Sim {
       }
     }
     this.mj.mj_step(this.m, this.d);
+  }
+
+  above(p) { const [x, y, z] = this.position(p); return [x, y, z + this.model.pieces[p.type].height * 0.8]; }
+  reachOut(to, left) {                                          // left秒で着く速さで、手をtoへ近づける
+    this.hand ??= [to[0], AWAY, 0.12];
+    const k = Math.min(1, 0.002 / Math.max(0.002, 0.35 - left + 0.002));
+    this.hand = this.hand.map((v, i) => v + (to[i] - v) * Math.max(k, 0.008));
   }
 
   clear() { this.queue = []; this.steps = null; this.hands = []; }
