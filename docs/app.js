@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "./vendor/OrbitControls.js";
 import { Chess } from "./vendor/chess.js";
-import { Sim, playMove, squareXY, SQ, TOP, BOX } from "./sim.js";
+import { Sim, playMove, squareXY, squareAt, seat, SQ, TOP, BOX } from "./sim.js";
 import { Eyes, slicesOf, CAMERA } from "./vision.js";
 
 const $ = id => document.getElementById(id);
@@ -147,12 +147,14 @@ function start(sim, model, bin) {
   inks.go.depthTest = false;                                    // 行き先は手前の駒に隠れても見せる
   const marks = new THREE.Group();
   // マスの名前。実機の盤には書いていないので、カメラには写さない
-  const names = new THREE.Group();
+  const names = new THREE.Group(), nameSquares = () => names.children.forEach((m, i) => {   // 人が黒のときは逆の順に並ぶ
+    const at = (i % 8 - 3.5) * (seat.white ? SQ : -SQ);
+    m.position.set(i < 8 ? at : -3.84 * SQ, i < 8 ? -4.35 * SQ : at + 0.32 * SQ, i < 8 ? 0.001 : TOP + 0.0005);   // 段の数字は箱に隠れるので、マスの隅に書く
+  });
   for (const [i, t] of [..."abcdefgh12345678"].entries()) {
     const n = document.createElement("canvas"), g = n.getContext("2d");
     n.width = n.height = 64; g.font = "700 48px sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillStyle = "#fff"; g.fillText(t, 32, 34);
     const m = new THREE.Mesh(new THREE.PlaneGeometry(i < 8 ? 0.014 : 0.01, i < 8 ? 0.014 : 0.01), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(n), transparent: true }));
-    m.position.set(i < 8 ? (i - 3.5) * SQ : -3.84 * SQ, i < 8 ? -4.35 * SQ : (i - 11.18) * SQ, i < 8 ? 0.001 : TOP + 0.0005);   // 段の数字は箱に隠れるので、マスの隅に書く
     names.add(m);
   }
   scene.add(marks, names);
@@ -169,9 +171,9 @@ function start(sim, model, bin) {
   }
 
   const seats = { seat: [[0, -0.53, 0.8], [0, 0.03, 0.03]], side: [[-0.95, -0.12, 0.42], [0, 0.1, 0.12]], top: [[0, -0.12, 1.05], [0, 0.03, 0]] };
-  let seat = "seat";
+  let angle = "seat";
   const look = name => {
-    seat = name;
+    angle = name;
     const [p, t] = seats[name], far = Math.max(1, 0.9 / camera.aspect);
     controls.target.set(...t);
     camera.position.set(...p).sub(controls.target).multiplyScalar(far).add(controls.target);
@@ -184,7 +186,7 @@ function start(sim, model, bin) {
     const { clientWidth: w, clientHeight: h } = canvas.parentElement;
     renderer.setSize(w, h, false);
     camera.aspect = w / h; camera.updateProjectionMatrix();
-    if (!sized) { sized = true; look(seat); }
+    if (!sized) { sized = true; look(angle); }
   });
   sizer.observe(canvas.parentElement);
 
@@ -291,7 +293,7 @@ function start(sim, model, bin) {
 
   // ---- 対局 ----
   let game = new Chess(), picked = null, cursor = null, thinking = false, ticket = 0, placed = 0, sum = 0, note = "";
-  const myTurn = () => game.turn() === "w" && !sim.busy && !thinking && !game.isGameOver();
+  const mine = () => seat.white ? "w" : "b", myTurn = () => game.turn() === mine() && !sim.busy && !thinking && !game.isGameOver();
   const NAMES = { p: "ポーン", n: "ナイト", b: "ビショップ", r: "ルーク", q: "クイーン", k: "キング" };
 
   function restore(pgn) {
@@ -302,13 +304,13 @@ function start(sim, model, bin) {
     sim.reset(game.board());
     eyes.remember(photograph());
     refresh();
-    if (game.turn() === "b" && !game.isGameOver()) reply();
+    if (game.turn() !== mine() && !game.isGameOver()) reply();
   }
   function play(move) {
     picked = null; note = "";
     const before = new Chess();
     before.loadPgn(game.pgn());
-    const m = game.move(move), robot = m.color === "b";
+    const m = game.move(move), robot = m.color !== mine();
     playMove(sim, m, robot, r => {
       if (r.error !== undefined) { placed++; sum += r.error; }
       if (!r.ok && !r.piece.square) { note = "取った駒が箱に入らなかったので、入れ直しました。"; sim.put(r.piece, r.piece.slot); }
@@ -353,11 +355,11 @@ function start(sim, model, bin) {
   function refresh() {
     let head, body = "";
     if (game.isGameOver() && !sim.busy) {
-      head = game.isCheckmate() ? (game.turn() === "b" ? "チェックメイト。あなたの勝ち" : "チェックメイト。ロボットの勝ち") : "引き分け";
+      head = game.isCheckmate() ? (game.turn() !== mine() ? "チェックメイト。あなたの勝ち" : "チェックメイト。ロボットの勝ち") : "引き分け";
       body = "「新しい対局」でもう一度指せます。";
-    } else if (game.turn() === "w" && !sim.busy) {
+    } else if (game.turn() === mine() && !sim.busy) {
       head = game.isCheck() ? "チェックされています" : "あなたの番です";
-      body = picked ? `${NAMES[game.get(picked).type]}の行き先を選んでください。` : "白い駒を選んでください。";
+      body = picked ? `${NAMES[game.get(picked).type]}の行き先を選んでください。` : `${seat.white ? "白" : "黒"}い駒を選んでください。`;
     } else if (thinking) head = "ロボットが考えています";
     else { head = sim.queue.length ? "ロボットの番です" : "あなたの駒を動かしています"; body = sim.label; }
     $("turn").textContent = head;
@@ -365,7 +367,7 @@ function start(sim, model, bin) {
     $("count").textContent = `${placed}個`;
     $("error").textContent = placed ? `${(sum / placed).toFixed(1)} mm` : "-";
     $("rest").disabled = !myTurn() && !sim.rest;
-    $("undo").disabled = !game.history().length;
+    $("undo").disabled = game.history().length < (seat.white ? 1 : 2);   // 人がまだ指していなければ戻せない
     const h = game.history(), rows = [];
     for (let i = 0; i < h.length; i += 2) {
       const li = document.createElement("li");
@@ -381,7 +383,7 @@ function start(sim, model, bin) {
 
   function choose(s) {
     if (!myTurn() || !s) return;
-    const own = game.get(s)?.color === "w";
+    const own = game.get(s)?.color === mine();
     const move = picked && game.moves({ square: picked, verbose: true }).find(m => m.to === s);
     if (move) return play({ from: picked, to: s, promotion: "q" });
     picked = own && s !== picked ? s : null;
@@ -395,19 +397,19 @@ function start(sim, model, bin) {
     const r = canvas.getBoundingClientRect();
     ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2), camera);
     const flatHit = ray.intersectObject(top)[0]?.point;
-    const under = flatHit && Math.abs(flatHit.x) < 4 * SQ && Math.abs(flatHit.y) < 4 * SQ
-      ? "abcdefgh"[Math.floor(flatHit.x / SQ + 4)] + (Math.floor(flatHit.y / SQ + 4) + 1) : null;
+    const under = flatHit ? squareAt(flatHit.x, flatHit.y) : null;
     const hits = ray.intersectObjects([...pieceMesh.values()]).map(h => h.object.userData.piece.square), piece = hits[0];
     cursor = null;
     // 行き先を選ぶときは、手前の駒に隠れていても、指したマスを優先する
     const legal = picked ? game.moves({ square: picked, verbose: true }).map(m => m.to) : [];
-    const movable = q => q && game.get(q)?.color === "w" && game.moves({ square: q }).length;
+    const movable = q => q && game.get(q)?.color === mine() && game.moves({ square: q }).length;
     choose(legal.includes(piece) ? piece : legal.includes(under) ? under : [...hits, under].find(movable) ?? piece ?? under);
   });
   canvas.addEventListener("keydown", e => {
     const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key];
     if (d) {
-      const f = cursor ? "abcdefgh".indexOf(cursor[0]) + d[0] : 4, r = cursor ? +cursor[1] + d[1] : 2;
+      if (!seat.white) d.forEach((v, i) => { d[i] = -v; });
+      const f = cursor ? "abcdefgh".indexOf(cursor[0]) + d[0] : 4 - !seat.white, r = cursor ? +cursor[1] + d[1] : seat.white ? 2 : 7;
       cursor = "abcdefgh"[Math.max(0, Math.min(7, f))] + Math.max(1, Math.min(8, r));
       mark();
     } else if (e.key === "Enter" || e.key === " ") choose(cursor);
@@ -415,10 +417,21 @@ function start(sim, model, bin) {
     e.preventDefault();
   });
 
-  $("new").onclick = () => { placed = sum = 0; note = ""; store.set("pgn", ""); restore(""); };
+  const sit = white => { seat.white = white; store.set("color", white ? "w" : "b"); nameSquares(); };
+  const fresh = () => { placed = sum = 0; note = ""; store.set("pgn", ""); sit($("color").querySelector("[aria-pressed=true]").dataset.v === "w"); restore(""); };
+  $("new").onclick = fresh;
+  // 色を選ぶと、対局の途中なら次の対局から、まだ指していなければすぐに変わる
+  $("color").onclick = e => {
+    if (!e.target.dataset.v) return;
+    press("color", e.target.dataset.v);
+    const change = (e.target.dataset.v === "w") !== seat.white;
+    if (change && game.history().length < (seat.white ? 1 : 2)) return fresh();
+    note = change ? "色は「新しい対局」を押すと変わります。" : "";
+    refresh();
+  };
   $("undo").onclick = () => {
     game.undo();
-    if (game.turn() === "b") game.undo();
+    if (game.turn() !== mine()) game.undo();
     note = "";
     store.set("pgn", game.pgn());
     restore(game.pgn());
@@ -445,7 +458,7 @@ function start(sim, model, bin) {
       console.error(e);
       sim.reset(game.board());
       note = "ロボットが動けなくなったので、局面どおりに並べ直しました。";
-      if (game.turn() === "b" && !game.isGameOver()) reply();
+      if (game.turn() !== mine() && !game.isGameOver()) reply();
       refresh();
     }
     const state = sim.label + sim.busy;
@@ -457,6 +470,7 @@ function start(sim, model, bin) {
   };
   const kept = store.get("light"), first = rooms[kept] ? kept : "day";
   light(first); press("light", first);
+  sit(store.get("color") !== "b"); press("color", mine());
   restore(store.get("pgn"));
   requestAnimationFrame(frame);
   shoot.read = read;

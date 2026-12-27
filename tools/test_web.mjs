@@ -5,8 +5,9 @@ import assert from "node:assert";
 import load from "../docs/vendor/mujoco.js";
 import { Chess } from "../docs/vendor/chess.js";
 import { Arm } from "../docs/robot.js";
-import { Sim, playMove, squareXY, SQ, TOP } from "../docs/sim.js";
+import { Sim, playMove, squareXY, seat, SQ, TOP } from "../docs/sim.js";
 
+seat.white = process.env.ROBOT !== "white";                     // ROBOT=white でロボットが白を持つ
 const read = p => readFileSync(new URL(p, import.meta.url));
 const model = JSON.parse(read("../docs/models/models.json"));
 const arm = new Arm(model);
@@ -75,7 +76,7 @@ for (let g = 0; g < games; g++) {
     const pool = rare.length && random() < 0.5 ? rare : all;
     const move = pool[Math.floor(random() * pool.length)];
     game.move(move);
-    const robot = move.color === "b";
+    const robot = (move.color === "w") !== seat.white;
     let n = 0;
     if (robot && process.env.FAULTS) { sim.fault = random() < 0.25; sim.misread = random() < 0.25; }
     try {

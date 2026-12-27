@@ -1,5 +1,6 @@
 // MuJoCoの世界と、ロボット・駒の操作。画面には依存しない(Nodeでも動く)。
-// 世界座標: 原点は盤の底面中央、xはa→h、yは1→8、zは上。ロボットはランク8側(黒番)に座る。
+// 世界座標: 原点は盤の底面中央、xは人から見て右、yは人からロボットへ、zは上。
+// 人が白ならxはa→h、yは1→8。人が黒なら盤を180度回す(マスの色は変わらない)
 import { Arm, TILTS } from "./robot.js";
 
 // 配置(m)。実機の資料の値
@@ -17,7 +18,12 @@ const REST = [0.03, -0.06, 0.05], AWAY = -0.75;                 // 手を置い�
 const FINGER = { half: 0.005, thick: 0.006 };                   // 指の幅の半分と厚さ(仮)
 const f = v => v.map(x => +x.toFixed(9)).join(" ");
 
-export const squareXY = s => [("abcdefgh".indexOf(s[0]) - 3.5) * SQ, (+s[1] - 4.5) * SQ];
+export const seat = { white: true };                            // 人が白か。変えたら sim.reset() で並べ直す
+export const squareXY = s => { const k = seat.white ? SQ : -SQ; return [("abcdefgh".indexOf(s[0]) - 3.5) * k, (+s[1] - 4.5) * k]; };
+export const squareAt = (x, y) => {                             // squareXYの逆。盤の外ならnull
+  const k = seat.white ? SQ : -SQ, f = Math.floor(x / k + 4), r = Math.floor(y / k + 4);
+  return f >= 0 && f < 8 && r >= 0 && r < 8 ? "abcdefgh"[f] + (r + 1) : null;
+};
 
 function buildXML(model, pieces) {
   const j = model.joints, masses = [1.29, 0.39, 0.35, 0.35, 0.19, 0.03];
@@ -139,7 +145,7 @@ export class Sim {
     for (const p of this.pieces) {
       if (p.square) this.put(p, this.loose([...squareXY(p.square), TOP]));
       else if (p.spare) this.put(p, p.pos);
-      else if (p.white) {                                       // 箱の中に立てて並べ直す
+      else if (p.white === seat.white) {                                       // 箱の中に立てて並べ直す
         const n = this.pieces.filter(o => o.boxed).length, i = n >> 1;
         p.out = p.boxed = true;
         p.slot = this.traySlot(n);
@@ -154,7 +160,7 @@ export class Sim {
 
   put(p, [x, y, z], out = false) {
     const h = Math.SQRT1_2;
-    this.d.qpos.set([x, y, z, h, 0, 0, p.white ? h : -h], p.q);
+    this.d.qpos.set([x, y, z, h, 0, 0, p.white === seat.white ? h : -h], p.q);
     this.d.qvel.fill(0, p.v, p.v + 6);
     if (out) p.slot = [x, y, z];
   }
