@@ -11,11 +11,11 @@ const NAMES = { k: "king", q: "queen", b: "bishop", n: "knight", r: "rook", p: "
 const LABEL = { king: "キング", queen: "クイーン", bishop: "ビショップ", knight: "ナイト", rook: "ルーク", pawn: "ポーン" };
 const CLOSE = 0.3;            // 指を開閉する時間(秒)
 const LOOSE = 0.003;          // 人が置く駒の、マスの中心からのずれの最大(m)
-const HOLD = 0.012, OVER = 0.062 + 0.008 + HOLD, SPEED = 1;    // つかむ高さと運ぶ高さ(指先、盤の上から)。運ぶ駒の底が、キングの頭より8 mm上を通る
+const CLEAR = 0.062 + 0.008, SPEED = 1;                         // 運ぶ駒の底の高さ(盤の上から)。キングの頭より8 mm上
 const HOME = { p: [0.17, 0, 0.2], tilt: 0, spin: 0 };           // 待つ位置(ロボット座標)。ここにいる間は、2台のカメラから盤全体が見える
 const VIA = [0.235, 0];                                         // まっすぐ行けないときに経由する所
 const REST = [0.03, -0.06, 0.05], AWAY = -0.75;                 // 手を置いたままにする所と、カメラに写らない所まで引いた位置
-const FINGER = { half: 0.005, thick: 0.006 };                   // 指の幅の半分と厚さ(仮)
+const FINGER = { half: 0.005, thick: 0.007 };                   // 指の幅の半分と、ゴムを含む厚さ
 const f = v => v.map(x => +x.toFixed(9)).join(" ");
 
 export const seat = { white: true };                            // 人が白か。変えたら sim.reset() で並べ直す
@@ -33,11 +33,10 @@ function buildXML(model, pieces) {
       <inertial pos="0 0 0.03" mass="${masses[i]}" diaginertia="0.001 0.001 0.001"/>`;
     close += "</body>";
   });
-  // 指: 内側の面(y=0)から外へ。公式グリッパと同じく片側15 mmまで開き、力は6 Nに制限
+  // 指: 印刷する指の形を箱に分けたもの。公式グリッパと同じく片側15 mmまで開き、力は6 Nに制限
   const finger = (name, s) => `<body name="${name}" gravcomp="1"><joint name="${name}" type="slide" axis="0 ${s} 0" range="0 0.015" damping="5" armature="0.02"/>
     <inertial pos="0 ${s * 0.004} 0.08" mass="0.0105" diaginertia="0.000008 0.000008 0.000001"/>
-    <geom class="finger" type="box" size="0.005 0.003 0.035" pos="0 ${s * 0.003} 0.095"/>
-    <geom class="finger" type="box" size="0.007 0.0045 0.012" pos="0 ${s * 0.0055} 0.048"/></body>`;
+    ${model.finger.map(({ pos: [x, y, z], size }) => `<geom class="finger" type="box" size="${f(size)}" pos="${f([x, s * y, z])}"/>`).join("")}</body>`;
   const box = x => [[BOX.w / 2 + BOX.wall, BOX.d / 2 + BOX.wall, 0.001, 0, 0, 0.001],
     ...[-1, 1].flatMap(s => [[BOX.wall / 2, BOX.d / 2 + BOX.wall, BOX.h / 2, s * (BOX.w + BOX.wall) / 2, 0, BOX.h / 2],
       [BOX.w / 2, BOX.wall / 2, BOX.h / 2, 0, s * (BOX.d + BOX.wall) / 2, BOX.h / 2]])]
@@ -196,19 +195,27 @@ export class Sim {
   // ロボットが思っている駒の位置。盤上はカメラ、盤の外は自分や人が置いた場所
   believed(p) { return this.belief.get(p) ?? p.slot ?? (p.spare ? p.pos : squareXY(p.square)); }
 
-  // 指が周りの駒に触れない開き量を選ぶ。指は左右(x)から入る。spotsは [場所, つかむときの駒のずれ] ごとに調べる
-  chooseOpen(p, spots) {
-    const own = p.type === "knight" ? 0.0042 : this.model.pieces[p.type].radius;
+  // 場所xyで駒pをつかむ(放す)とき、指が周りの駒と箱の壁に触れない開き量を選ぶ。clearは一番狭い所のすき間(m)。
+  // 手を傾けると指は上ほど横へ張り出すので、高さごとに、周りの駒のその高さでの太さと比べる
+  chooseOpen(p, xy, tilt, spin) {
+    const { grip, grasp } = this.model.pieces[p.type], lean = Math.tan(tilt), c = Math.cos(spin), s = Math.sin(spin), near = [];
+    for (const o of this.pieces) {
+      if (o === p || o.boxed) continue;
+      const at = this.believed(o), dx = at[0] - xy[0], dy = at[1] - xy[1];
+      if (Math.hypot(dx, dy) > 0.07) continue;
+      this.model.pieces[o.type].profile.forEach((wide, k) => {
+        const up = (k + 1) / 1e3 - grasp, y = dy - up * lean;
+        if (up > -0.001) near.push([Math.abs(dx * c - y * s), Math.max(0, Math.abs(dx * s + y * c) - FINGER.half), wide]);
+      });
+    }
+    // 箱の壁までの余裕。端の列では、指を大きく開くと外側が壁に当たる
+    const wall = Math.abs(xy[1] - BOX.y) < BOX.d / 2 + BOX.wall + 0.015 ? BOX.x - BOX.w / 2 - BOX.wall - Math.abs(xy[0]) - FINGER.thick : 1;
+    const room = q => near.reduce((least, [along, across, wide]) => Math.min(least, Math.hypot(Math.max(0, q - along, along - q - FINGER.thick), across) - wide), wall - q);
+    const shut = room(grip);                                   // 駒をはさんで閉じた指でも、隣の駒に触れないこと
     let best = { clear: -1 };
-    for (let open = own + 0.0015; open <= 0.0145; open += 0.0005) {
-      let clear = open - own;
-      for (const xy of spots)
-        for (const o of this.pieces) {
-          if (o === p || o.boxed) continue;
-          const at = this.believed(o), along = Math.abs(at[0] - xy[0]) - open, across = Math.abs(at[1] - xy[1]);
-          clear = Math.min(clear, Math.hypot(Math.max(0, -along, along - FINGER.thick), Math.max(0, across - FINGER.half)) - this.model.pieces[o.type].radius);
-        }
-      if (clear > best.clear) best = { open, clear };
+    for (let q = grip + 0.0015; q <= 0.015; q += 0.0005) {
+      const clear = Math.min(q - grip, shut, room(q));
+      if (clear > best.clear) best = { open: q - this.model.gap / 2, clear };
     }
     return best;
   }
@@ -266,11 +273,13 @@ export class Sim {
   // 手の傾きを選び、動作の軌道を決める。つかむときと置くときの傾きが違うと、駒が傾いて着地する。そこで、
   //   同じ傾きのまま運ぶか、途中で手首を半回転させて逆の傾きで置く(半回転すると、駒から見た手の傾きは同じになる)。
   // ナイトは前後があるので半回転させない
-  chooseRoute(p, from, to, low) {
+  // 指が周りの駒から1 mm以上離れる傾きを先に探し、なければ、触れないだけの傾きを探す
+  chooseRoute(p, from, to, low = this.model.pieces[p.type].grasp) {
+    let tight = false;
     const start = this.at, spot = (xy, h, tilt, spin) => ({ p: [...this.toRobot(xy), TOP + h], tilt, spin });
-    const drop = to[2] - TOP + HOLD + 0.0005, over = Math.max(OVER, drop), near = Math.round(start.spin / Math.PI) * Math.PI;
+    const hold = this.model.pieces[p.type].grasp, drop = to[2] - TOP + hold + 0.0005, over = Math.max(CLEAR + hold, drop), near = Math.round(start.spin / Math.PI) * Math.PI;
     const reach = (xy, h, tilt) => [h, over].every(z => this.arm.ik(spot(xy, z, tilt, 0).p, tilt));
-    for (const tilt of TILTS) {
+    for (const need of [0.001, 0]) for (const tilt of TILTS) {
       if (!reach(from, low, tilt)) continue;
       // [回す角度, つかむときに先に回しておく角度]。手首が回りきらない所では、半回転より13度手前で止める
       for (const [half, ahead] of p.type === "knight" ? [[0, 0]] : [[0, 0], [Math.PI, 0], [Math.PI - 0.22, 0], [Math.PI - 0.22, 0.22], [Math.PI - 0.22, 0.11]]) {
@@ -279,11 +288,13 @@ export class Sim {
         for (const turn of [0, Math.PI, -Math.PI])
           for (const spin of half ? [half, -half] : [0]) {
             const a = near + turn + Math.sign(spin) * ahead, b = a + spin;
+            const take = this.chooseOpen(p, from, tilt, a), leave = to[2] > TOP ? take : this.chooseOpen(p, to, last, b);
+            if (Math.min(take.clear, leave.clear) < need) { tight = true; continue; }
             this.at = start;
             try {
               const go = (goal, speed) => { const paths = this.travel(goal, speed); return { paths, end: this.at }; };
               return {
-                tilt, above: go(spot(from, over, tilt, a), SPEED), down: go(spot(from, low, tilt, a), SPEED * 0.6), up: go(spot(from, over, tilt, a), SPEED * 0.6),
+                tilt, open: take.open, release: leave.open, clear: Math.min(take.clear, leave.clear), above: go(spot(from, over, tilt, a), SPEED), down: go(spot(from, low, tilt, a), SPEED * 0.6), up: go(spot(from, over, tilt, a), SPEED * 0.6),
                 carry: go(spot(to, over, last, b), SPEED), place: go(spot(to, drop, last, b), SPEED * 0.6), away: go(spot(to, over, last, b), SPEED * 0.8)
               };
             } catch { /* 途中で届かないか、手首が回りきらない。次の案へ */ }
@@ -291,19 +302,18 @@ export class Sim {
       }
     }
     this.at = start;
-    throw new Error("腕が届きません");
+    throw new Error(tight ? `${LABEL[p.type]}の周りに指が入りません` : "腕が届きません");
   }
 
   planGrip(p, to, note, done, tries) {
-    const from = this.believed(p), name = LABEL[p.type], boxed = to[2] > TOP;
-    const { open, clear } = this.chooseOpen(p, boxed ? [from] : [from, to]);
-    if (clear < 0) throw new Error(`${name}の周りに指が入りません`);
-    const low = this.fault ? this.model.pieces[p.type].height + 0.004 : HOLD;   // faultは試験用。手を下ろしきらず、駒の上で空振りする
+    const from = this.believed(p), boxed = to[2] > TOP;
+    const low = this.fault ? this.model.pieces[p.type].height + 0.004 : undefined;   // faultは試験用。手を下ろしきらず、駒の上で空振りする
     this.fault = false;
     const route = this.chooseRoute(p, from, to, low), steps = [];
+    this.moving = p;
     const go = (label, { paths }) => paths.forEach((path, i) => steps.push({ label, path, time: path.time + (i === paths.length - 1 ? 0.12 : 0) }));
     const grip = (label, open) => steps.push({ label, open, time: CLOSE + 0.15 });
-    grip("指を開いています", open);
+    grip("指を開いています", route.open);
     go(`${note}の上へ動いています`, route.above);
     steps.push({ label: "カメラで、つかむ前を撮っています", time: 0.1, end: () => this.eyes.before(this.tipNow()) });
     go(`${note}に手を下ろしています`, route.down);
@@ -320,7 +330,7 @@ export class Sim {
     });
     go(`${note}を運んでいます`, route.carry);
     go(boxed ? `${note}を箱へ下ろしています` : `${note}を置いています`, route.place);
-    grip(`${note}を放しています`, open);
+    grip(`${note}を放しています`, route.release);
     go("手を上げています", route.away);
     steps.push({ label: "手を上げています", time: 0.1, end: () => { this.placed(p, to); done?.(this.report(p, to)); } });
     return steps;
@@ -333,7 +343,7 @@ export class Sim {
   }
 
   // 左右の指のすき間(m)。実機のグリッパも、いまの開きを返す
-  gap() { return 2 * this.d.qpos[6]; }
+  gap() { return 2 * this.d.qpos[6] + this.model.gap; }
 
   // いまの指先の位置(世界座標)。関節の角度だけからわかる
   tipNow() {
