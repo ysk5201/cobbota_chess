@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { OrbitControls } from "./vendor/OrbitControls.js";
 import { Chess } from "./vendor/chess.js";
 import { Sim, playMove, squareXY, SQ, TOP } from "./sim.js";
+import { Eye, slicesOf, CAMERA, MARKS } from "./vision.js";
 
 const $ = id => document.getElementById(id);
 const store = { get(k) { try { return localStorage.getItem("cobotta-" + k); } catch { return null; } }, set(k, v) { try { localStorage.setItem("cobotta-" + k, v); } catch { /* 保存できなくても遊べる */ } } };
@@ -30,7 +31,10 @@ try {
     fetch("models/models.json").then(r => r.json()), import("./vendor/mujoco.js")]);
   $("loadText").textContent = "ロボットを準備しています";
   const mj = await loadMujoco({ wasmBinary: wasm });
-  start(new Sim(mj, model), model, bin.buffer);
+  let camera = null;
+  const sim = new Sim(mj, model, on => camera(on));
+  camera = start(sim, model, bin.buffer);
+  if (location.hash === "#test") window.robot = { sim, camera };   // tools/test_page.cjs が答え合わせに使う
   $("load").remove();
 } catch (e) {
   console.error(e);
@@ -97,6 +101,8 @@ function start(sim, model, bin) {
     x2.fillText("abcdefgh"[i], c.width / 2 + t, c.height - 40);
     x2.fillText(i + 1, 46, c.height / 2 - t);
   }
+  x2.fillStyle = "#1fb35a";                                    // 上カメラが位置合わせに使う四隅の印
+  for (const [x, y] of MARKS) { x2.beginPath(); x2.arc(c.width / 2 + x * K, c.height / 2 - y * K, 0.004 * K, 0, 7); x2.fill(); }
   const map = new THREE.CanvasTexture(c);
   map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 8;
   const top = new THREE.Mesh(new THREE.PlaneGeometry(0.207, 0.202), new THREE.MeshStandardMaterial({ map, roughness: 0.6 }));
@@ -153,6 +159,59 @@ function start(sim, model, bin) {
     if (!sized) { sized = true; look(seat); }
   });
   sizer.observe(canvas.parentElement);
+
+  // 計算結果の位置と向きを、3Dの部品に写す
+  const pose = () => {
+    const { xpos, xmat } = sim.d;
+    for (const [o, b] of moving) {
+      const p = b * 3, r = b * 9;
+      o.matrix.set(xmat[r], xmat[r + 1], xmat[r + 2], xpos[p], xmat[r + 3], xmat[r + 4], xmat[r + 5], xpos[p + 1], xmat[r + 6], xmat[r + 7], xmat[r + 8], xpos[p + 2], 0, 0, 0, 1);
+      o.matrixWorldNeedsUpdate = true;
+    }
+  };
+
+  // ---- 上カメラ ----
+  const N = CAMERA.size, target = new THREE.WebGLRenderTarget(N, N, { samples: 4, colorSpace: THREE.SRGBColorSpace });
+  const above = new THREE.PerspectiveCamera(CAMERA.fov, 1, 0.05, 3), raw = new Uint8Array(N * N * 4), photo = new ImageData(N, N);
+  const slices = {};
+  for (const type of Object.keys(model.pieces)) {
+    const { offset, vertices } = model.meshes[type];
+    slices[type] = slicesOf(new Float32Array(bin, offset, vertices * 6), 6);
+  }
+  const eye = new Eye(slices), sheet = $("photo").getContext("2d");
+  // 取り付けの狂い: 位置±8 mm、傾き約±1度。画像処理には知らせず、四隅の印から求めさせる
+  const slip = d => (Math.random() * 2 - 1) * d;
+  above.up.set(slip(0.02), 1, 0);
+  above.position.set(slip(0.008), slip(0.008), CAMERA.height + slip(0.008));
+  above.lookAt(slip(0.008), slip(0.008), TOP);
+  let seen = 0, off = 0;
+  function shoot(on) {
+    pose();
+    marks.visible = false;                                      // 人のための印は写さない
+    renderer.setRenderTarget(target);
+    renderer.render(scene, above);
+    renderer.readRenderTargetPixels(target, 0, 0, N, N, raw);
+    renderer.setRenderTarget(null);
+    marks.visible = true;
+    for (let v = 0; v < N; v++) photo.data.set(raw.subarray((N - 1 - v) * N * 4, (N - v) * N * 4), v * N * 4);
+    for (let i = 0; i < photo.data.length; i++) if (i % 4 !== 3) photo.data[i] += (Math.random() + Math.random() - 1) * 12;   // 撮像素子のノイズ
+    const result = eye.look(photo, on);
+    sheet.putImageData(photo, 0, 0);
+    if (!result) { $("seen").textContent = "四隅の印が見えません。マスの中心にあるものとして動かします。"; return on.map(() => null); }
+    sheet.lineWidth = 3;
+    on.forEach((p, i) => {
+      const { outline, centre: [u, v], ok, x, y } = result.found[i];
+      sheet.fillStyle = sheet.strokeStyle = ok ? (p.white ? "#e6321e" : "#ffd23c") : "#ff00ff";
+      for (const [a, b] of outline) sheet.fillRect(a - 1.5, b - 1.5, 3, 3);
+      sheet.beginPath(); sheet.moveTo(u - 8, v); sheet.lineTo(u + 8, v); sheet.moveTo(u, v - 8); sheet.lineTo(u, v + 8); sheet.stroke();
+      const [tx, ty] = sim.position(p.piece);                   // 答え合わせ。ロボットには渡さない
+      if (ok) { seen++; off += Math.hypot(x - tx, y - ty) * 1e3; }
+    });
+    const lost = result.found.filter(f => !f.ok).length;
+    $("seen").textContent = `${on.length - lost}個の駒を${Math.round(result.ms)}ミリ秒で見つけました。` + (lost ? `${lost}個は見つからず、マスの中心にあるものとします。` : "") + `本当の位置とのずれは平均${(off / Math.max(1, seen)).toFixed(2)} mm。`;
+    shoot.last = result;
+    return result.found.map(f => f.ok ? [f.x, f.y] : null);
+  }
 
   // ---- 対局 ----
   let game = new Chess(), picked = null, cursor = null, thinking = false, ticket = 0, placed = 0, sum = 0, note = "";
@@ -295,16 +354,12 @@ function start(sim, model, bin) {
     }
     const state = sim.label + sim.busy;
     if (state !== shown) { shown = state; refresh(); }
-    const { xpos, xmat } = sim.d;
-    for (const [o, b] of moving) {
-      const p = b * 3, r = b * 9;
-      o.matrix.set(xmat[r], xmat[r + 1], xmat[r + 2], xpos[p], xmat[r + 3], xmat[r + 4], xmat[r + 5], xpos[p + 1], xmat[r + 6], xmat[r + 7], xmat[r + 8], xpos[p + 2], 0, 0, 0, 1);
-      o.matrixWorldNeedsUpdate = true;
-    }
+    pose();
     controls.update();
     renderer.render(scene, camera);
     requestAnimationFrame(frame);
   };
   restore(store.get("pgn"));
   requestAnimationFrame(frame);
+  return shoot;
 }
