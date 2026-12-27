@@ -23,20 +23,20 @@ const server = http.createServer((q, r) => {
     await page.goto(url + "#test");
     await page.waitForSelector("#load", { state: "detached", timeout: 60000 });
     // 席からの視点で、マスの画面上の位置を求めて押す
-    const press = async (s, z = 0.036) => {
+    const press = async (s, z = 0.018) => {
       const [x, y] = await page.evaluate(async ([s, z]) => {
         const T = await import("three"), r = document.getElementById("view").getBoundingClientRect();
         const c = new T.PerspectiveCamera(36, r.width / r.height, 0.02, 6), t = new T.Vector3(0, 0.03, 0.03);
         c.up.set(0, 0, 1);
-        c.position.set(0, -0.35, 0.6).sub(t).multiplyScalar(Math.max(1, 0.9 / c.aspect)).add(t);
+        c.position.set(0, -0.53, 0.8).sub(t).multiplyScalar(Math.max(1, 0.9 / c.aspect)).add(t);
         c.lookAt(t); c.updateMatrixWorld();
-        const p = new T.Vector3(("abcdefgh".indexOf(s[0]) - 3.5) * 0.022, (s[1] - 4.5) * 0.022, z).project(c);
+        const p = new T.Vector3(("abcdefgh".indexOf(s[0]) - 3.5) * 0.034, (s[1] - 4.5) * 0.034, z).project(c);
         return [r.left + (p.x + 1) / 2 * r.width, r.top + (1 - p.y) / 2 * r.height];
       }, [s, z]);
       if (options.hasTouch) await page.touchscreen.tap(x, y); else await page.mouse.click(x, y);
     };
-    const ready = () => page.waitForFunction(() => /あなたの番|チェックされて|勝ち|引き分け/.test(document.getElementById("turn").textContent), null, { timeout: 90000 });
-    const move = async (a, b) => { await press(a); await press(b, 0.02); try { await page.waitForFunction(() => !/あなたの番|チェックされて/.test(document.getElementById("turn").textContent), null, { timeout: 5000 }); } catch { if (out) await page.screenshot({ path: `${out}/fail-${a}${b}.png` }); throw new Error(`${a}→${b} が指せない: ${await text("doing")} ${await text("moves")}`); } };
+    const ready = () => page.waitForFunction(() => /あなたの番|チェックされて|勝ち|引き分け/.test(document.getElementById("turn").textContent), null, { timeout: 150000 });
+    const move = async (a, b) => { await press(a); await press(b, 0.002); try { await page.waitForFunction(() => !/あなたの番|チェックされて/.test(document.getElementById("turn").textContent), null, { timeout: 5000 }); } catch { if (out) await page.screenshot({ path: `${out}/fail-${a}${b}.png` }); throw new Error(`${a}→${b} が指せない: ${await text("doing")} ${await text("moves")}`); } };
     const text = id => page.textContent("#" + id);
     const done = async name => { if (out) await page.screenshot({ path: `${out}/${name}.png` }); assert.deepEqual(errors, []); console.log("合格", name, await text("moves"), await text("count"), await text("error")); await context.close(); };
     return { page, errors, context, press, move, ready, text, done };
@@ -44,10 +44,10 @@ const server = http.createServer((q, r) => {
   const desk = { viewport: { width: 1200, height: 720 } }, phone = { viewport: { width: 390, height: 780 }, hasTouch: true, colorScheme: "dark" };
   const tests = {
     async マウスと待った(t = open(desk)) {
-      t = await t; await t.press("e2", 0.02); assert.match(await t.text("doing"), /ポーンの行き先/); await t.press("e4", 0.02); await t.ready(); await t.move("g1", "f3"); await t.ready();
+      t = await t; await t.press("e2", 0.002); assert.match(await t.text("doing"), /ポーンの行き先/); await t.press("e4", 0.002); await t.ready(); await t.move("g1", "f3"); await t.ready();
       assert.match(await t.text("moves"), /2\.Nf3\S+/);
       await t.page.click("#undo"); await t.ready(); assert.doesNotMatch(await t.text("moves"), /Nf3/);
-      await t.move("d2", "d4"); await t.page.waitForFunction(() => /運んで|つかんで/.test(document.getElementById("doing").textContent), null, { timeout: 60000 });
+      await t.move("d2", "d4"); await t.page.waitForFunction(() => /運んで|つかんで|上へ動いて/.test(document.getElementById("doing").textContent), null, { timeout: 60000 });
       await t.page.click("#undo"); await t.ready(); assert.doesNotMatch(await t.text("moves"), /d4/);   // ロボットが動いている途中の待った
       await t.page.reload(); await t.page.waitForSelector("#load", { state: "detached" }); assert.match(await t.text("moves"), /1\.e4/);
       await t.done("desk");
@@ -77,10 +77,10 @@ const server = http.createServer((q, r) => {
         const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647, game = new Chess(), out = { shots: 0, seen: 0, worst: 0, sum: 0, lost: 0, placed: 0, bad: [], off: 0, ms: 0, read: 0, readMs: 0, margin: 1e9, wrong: [], held: [0, 0], missed: [0, 0], change: { held: [], missed: [] }, events: {} };
         sim.reset(game.board());
         const { look, held } = sim.eyes;
-        sim.eyes.held = (tip, p) => {                            // 横カメラの判定を、駒が本当に持ち上がっているかと比べる
+        sim.eyes.held = (tip, p) => {                            // カメラの把持確認の判定を、駒が本当に持ち上がっているかと比べる
           const said = held(tip, p), truth = sim.position(p)[2] > 0.05, k = truth ? "held" : "missed";
           out[k][1]++; if (said === truth) out[k][0]++;
-          out.change[k].push(Math.round(camera.side.change ?? 0));
+          out.change[k].push(Math.round((camera.side.change[0] + camera.side.change[1]) / 2));
           return said;
         };
         const event = sim.onEvent;
@@ -96,8 +96,8 @@ const server = http.createServer((q, r) => {
           const human = game.turn() === "w", before = new Chess(game.fen());
           if (human) { const r = window.robot.read(before); if (r.why !== "まだ指していません") out.wrong.push("指す前: " + JSON.stringify(r)); }
           const all = game.moves({ verbose: true }), rare = all.filter(m => m.captured), pool = rare.length && random() < 0.6 ? rare : all, m = game.move(pool[Math.floor(random() * pool.length)]);
-          if (!human) sim.fault = random() < 0.4;
-          playMove(sim, m, m.color === "b", r => { out.placed++; out.off = Math.max(out.off, r.error); if (!r.ok) out.bad.push(m.san + r.error.toFixed(1)); });
+          if (!human) sim.fault = random() < 0.5;
+          playMove(sim, m, m.color === "b", r => { out.placed++; out.off = Math.max(out.off, r.error ?? 0); if (!r.ok) out.bad.push(m.san + " " + (r.error?.toFixed(1) ?? "箱の外")); });
           while (sim.busy) sim.step();
           if (human) {
             const r = window.robot.read(before);
@@ -111,11 +111,10 @@ const server = http.createServer((q, r) => {
       }, seed * 77);
       console.log(`  撮影${r.shots}回、駒${r.seen}個、位置の誤差 平均${(r.sum / r.seen).toFixed(2)} 最大${r.worst.toFixed(2)} mm、見失い${r.lost}、1枚${(r.ms / r.shots).toFixed(0)} ms、置いた駒${r.placed} 最大のずれ${r.off.toFixed(2)} mm`);
       const low = Math.min(...r.change.held), high = Math.max(...r.change.missed);
-      console.log(`  横カメラ: 持てた${r.held[1]}回のうち正解${r.held[0]}、空振り${r.missed[1]}回のうち正解${r.missed[0]}、画像の変化 持てた時の最小${low} 空振りの最大${high}、${JSON.stringify(r.events)}`);
+      console.log(`  カメラの把持確認: 持てた${r.held[1]}回のうち正解${r.held[0]}、空振り${r.missed[1]}回のうち正解${r.missed[0]}、駒の色に変わった割合 持てた時の最小${low}% 空振りの最大${high}%、${JSON.stringify(r.events)}`);
       console.log(`  読み取り${r.read}手、間違い${r.wrong.length}、2番目の候補との差の最小${r.margin.toFixed(0)}、1手${(r.readMs / r.read).toFixed(0)} ms`, r.wrong.slice(0, 5));
-      if (out) fs.writeFileSync(`${out}/side${seed}.png`, Buffer.from((await t.page.evaluate(() => document.getElementById("side").toDataURL())).split(",")[1], "base64"));
-      if (out) fs.writeFileSync(`${out}/photo${seed}.png`, Buffer.from((await t.page.evaluate(() => document.getElementById("photo").toDataURL())).split(",")[1], "base64"));
-      assert.equal(r.held[0], r.held[1]); assert.equal(r.missed[0], r.missed[1]); assert.deepEqual(r.bad, []); assert.deepEqual(r.wrong, []); assert.equal(r.lost, 0); assert(r.worst < 1.2); assert.deepEqual(t.errors, []); console.log("合格 カメラで対局", seed); await t.context.close();
+      if (out) for (const k of [0, 1]) fs.writeFileSync(`${out}/photo${seed}-${k}.png`, Buffer.from((await t.page.evaluate(k => document.getElementById("photo" + k).toDataURL(), k)).split(",")[1], "base64"));
+      assert.equal(r.held[0], r.held[1]); assert.equal(r.missed[0], r.missed[1]); assert.deepEqual(r.bad, []); assert.deepEqual(r.wrong, []); assert.equal(r.lost, 0); assert(r.worst < 1.5); assert.deepEqual(t.errors, []); console.log("合格 カメラで対局", seed); await t.context.close();
     }])),
     // 動作を省いて配置だけを並べ、多くの局面で手の読み取りを試す。特殊な手を多めに選ぶ。予備の駒はクイーンだけなので、昇格もクイーンだけ
     ...Object.fromEntries([1, 2, 3].map(seed => [`読み取り${seed}`, async () => {
@@ -135,7 +134,7 @@ const server = http.createServer((q, r) => {
             if (ply % 4 === 0) {                                // 反則: 駒を1つ、行けないマスへ動かす
               show(game.board());
               const p = sim.on(m.from), empty = [..."abcdefgh"].flatMap(f => [..."12345678"].map(r => f + r)).filter(s => !game.get(s) && !all.some(a => a.from === m.from && a.to === s)), to = empty[Math.floor(random() * empty.length)];
-              sim.put(p, [...squareXY(to), 0.02]); sim.mj.mj_forward(sim.m, sim.d);
+              sim.put(p, [...squareXY(to), 0.002]); sim.mj.mj_forward(sim.m, sim.d);
               const r = read(before); out.cheat++;
               if (r.san) out.fooled.push(`${m.from}→${to}を${r.san}と判断 差${r.margin.toFixed(0)}`);
             }

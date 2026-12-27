@@ -5,25 +5,22 @@ import assert from "node:assert";
 import load from "../docs/vendor/mujoco.js";
 import { Chess } from "../docs/vendor/chess.js";
 import { Arm } from "../docs/robot.js";
-import { Sim, playMove, squareXY } from "../docs/sim.js";
+import { Sim, playMove, squareXY, SQ, TOP } from "../docs/sim.js";
 
 const read = p => readFileSync(new URL(p, import.meta.url));
 const model = JSON.parse(read("../docs/models/models.json"));
 const arm = new Arm(model);
 for (const c of JSON.parse(read("ik_cases.json"))) {
-  const q = arm.ik(c.p, c.yaw);
-  c.q.forEach((v, i) => {
-    const e = Math.abs(v - q[i]);
-    assert(e < 1e-6 || (i === 5 && Math.abs(e - Math.PI) < 1e-6), `逆運動学がPython版と違う: ${c.q} ${q}`);
-  });
+  // Python版が求めた関節角にすると指先がそこへ行き、こちらの逆運動学も同じ所へ行く
+  for (const q of [c.q, arm.ik(c.p)]) assert(q && Math.hypot(...arm.forward(q).p.map((v, i) => v - c.p[i])) < 1e-6, `逆運動学がPython版と違う: ${c.p} ${q}`);
 }
 
 const games = +(process.argv[2] ?? 2);
 let seed = +(process.argv[3] ?? 1);
 const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
 const mj = await load();
-// カメラの代わりに、本当の位置へ測定誤差(標準偏差0.3 mm)を加えて渡す。画像処理そのものは test_page.cjs で試す
-const noise = () => Math.sqrt(-2 * Math.log(random())) * Math.cos(2 * Math.PI * random()) * 0.0003;
+// カメラの代わりに、本当の位置へ測定誤差(標準偏差0.5 mm)を加えて渡す。画像処理そのものは test_page.cjs で試す
+const noise = () => Math.sqrt(-2 * Math.log(random())) * Math.cos(2 * Math.PI * random()) * 0.0005;
 const sim = new Sim(mj, model, {
   look: on => {
     const a = random() * 2 * Math.PI, off = sim.misread ? [0.005 * Math.cos(a), 0.005 * Math.sin(a)] : [0, 0];
@@ -34,6 +31,26 @@ const sim = new Sim(mj, model, {
 }, random);
 const events = {};
 sim.onEvent = name => { events[name] = (events[name] ?? 0) + 1; };
+
+// ROUTES=1/1: 物理は動かさず、すべてのマスから、すべてのマスと左右の箱への軌道が作れるかだけを調べる
+if (process.env.ROUTES) {
+  const [part, parts] = process.env.ROUTES.split("/").map(Number);   // 1/4 のように分けて、並べて実行できる
+  const squares = [..."abcdefgh"].flatMap(f => [..."12345678"].map(r => f + r)), tilts = {};
+  let n = 0, fail = [], home = sim.at;
+  for (const a of squares.filter((s, i) => i % (parts || 1) === part - 1)) {
+    const to = [...squares.filter(b => b !== a).map(b => ({ name: b, at: [...squareXY(b), TOP] })), { name: "箱0", at: sim.traySlot(0) }, { name: "箱1", at: sim.traySlot(1) }];
+    for (const b of to) for (const type of ["queen", "knight"]) {
+      const jump = Math.abs(a.charCodeAt(0) - b.name.charCodeAt(0)) * Math.abs(a[1] - b.name[1]) === 2;
+      if (type === "knight" && b.at[2] === TOP && !jump) continue;
+      sim.at = home; n++;
+      // 置いてある位置のずれも含めて試す
+      try { const t = sim.chooseRoute({ type }, squareXY(a).map(v => v + (random() - 0.5) * 0.006), b.at, 0.012).tilt; const k = Math.round(Math.abs(t) * 57.3); tilts[k] = (tilts[k] ?? 0) + 1; }
+      catch { fail.push(`${type} ${a}→${b.name}`); }
+    }
+  }
+  console.log(`軌道 ${n}通り、作れない ${fail.length}`, fail.slice(0, 20), "手の傾き(度)ごとの数", tilts, `1つ${((performance.now()) / n).toFixed(1)} ms`);
+  process.exit(fail.length ? 1 : 0);
+}
 let moves = 0, placed = 0, bad = 0, worst = 0, steps = 0, longest = 0;
 let deepest = 0;
 const fingers = new Set(sim.links.slice(7)), owner = new Map(sim.pieces.map(p => [p.body, p.type])), deep = {};
@@ -64,9 +81,9 @@ for (let g = 0; g < games; g++) {
     try {
       playMove(sim, move, robot, r => {
         placed++;
-        worst = Math.max(worst, r.error);
+        worst = Math.max(worst, r.error ?? 0);
         if (!r.ok && process.env.FAULTS) events.dropped = (events.dropped ?? 0) + 1;   // 途中で落とすのは想定内。手の終わりに盤が直っていればよい
-        else if (!r.ok) { bad++; console.log(`  失敗 対局${g} ${ply} ${move.san} ${r.piece.id} 誤差${r.error.toFixed(1)} 傾き${r.tilt.toFixed(0)}`); }
+        else if (!r.ok) { bad++; console.log(`  失敗 対局${g} ${ply} ${move.san} ${r.piece.id} 誤差${r.error?.toFixed(1)} 傾き${r.tilt?.toFixed(0)} ${sim.position(r.piece).map(v => v.toFixed(3))}`); }
       });
       while (sim.busy && n < 60000) { sim.step(); if (robot && ++n % 50 === 0) probe(); else if (!robot) n++; }
     } catch (e) { bad++; console.log(`  例外 対局${g} ${ply} ${move.san}: ${e.message}`); break; }
@@ -79,7 +96,7 @@ for (let g = 0; g < games; g++) {
       const p = sim.on(c.square), [x, y] = squareXY(c.square);
       if (!p) { bad++; console.log("  駒がない", c.square); continue; }
       const [px, py] = sim.position(p), off = Math.hypot(px - x, py - y) * 1e3;
-      if (off > 5 || sim.tilt(p) > 3) { bad++; console.log(`  ずれ 対局${g} ${ply} ${move.san}: ${p.id}@${c.square} ${off.toFixed(1)}mm ${sim.tilt(p).toFixed(0)}度`); sim.put(p, [x, y, 0.02]); }
+      if (off > 5 || sim.tilt(p) > 3) { bad++; console.log(`  ずれ 対局${g} ${ply} ${move.san}: ${p.id}@${c.square} ${off.toFixed(1)}mm ${sim.tilt(p).toFixed(0)}度`); sim.put(p, [x, y, TOP]); }
     }
   }
 }
