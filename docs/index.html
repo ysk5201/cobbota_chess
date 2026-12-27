@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>COBOTTAとチェス</title>
-<meta name="claude:search" content="ブラウザの中で動く物理シミュレーションで、デンソーウェーブの小型ロボットアームCOBOTTAとチェスを指すページ。白の駒を選んで動かすと、向かいの白いロボットが2台のカメラの画像から駒を見つけ、黒の駒をつかんで置き返す。青い部屋に緑とオレンジの盤を置いた3Dの画面。チェスロボット、ロボットアームのシミュレーター、MuJoCo。">
+<meta name="claude:search" content="ブラウザの中で動く物理シミュレーションで、デンソーウェーブの小型ロボットアームCOBOTTAとチェスを指すページ。白か黒を選んで駒を動かすと、向かいの白いロボットが2台のカメラの画像から駒を見つけ、自分の駒をつかんで置き返す。青い部屋に緑とオレンジの盤を置いた3Dの画面。チェスロボット、ロボットアームのシミュレーター、MuJoCo。">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@500;700;900&display=swap">
 <style>
@@ -52,6 +52,7 @@ progress{width:min(280px,70vw);height:8px;accent-color:#fff}
     <figcaption><strong>左前と右前のカメラ</strong> <span id="read">あなたが指すと撮影し、どの手かを読み取ります。</span> <span id="seen"></span> <span id="grip">駒を持ち上げるたびに、つかめたかを確かめます。</span> <span id="again"></span></figcaption></figure>
   <div class="row"><button id="fault" aria-pressed="false">次の1回、わざと空振りさせる</button></div>
   <div class="row"><button id="rest" aria-pressed="false">手を盤の上に置いたままにする</button></div>
+  <fieldset><legend>あなたの駒</legend><div class="row" id="color"><button data-v="w">白(先に指す)</button><button data-v="b">黒</button></div></fieldset>
   <fieldset><legend>部屋の明かり</legend><div class="row" id="light"><button data-v="day">昼</button><button data-v="evening">夕方</button><button data-v="dim">暗め</button></div></fieldset>
   <fieldset><legend>時間の進み方</legend><div class="row" id="speed"><button data-v="1">実速</button><button data-v="2">2倍</button><button data-v="5">5倍</button></div></fieldset>
   <fieldset><legend>見る位置</legend><div class="row" id="cam"><button data-v="seat">席</button><button data-v="side">横</button><button data-v="top">上</button></div></fieldset>

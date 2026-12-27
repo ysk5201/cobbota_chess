@@ -5,7 +5,7 @@
 //   3. 盤の上で場所をずらしながら、2枚の輪郭が境目に最もよく重なる所を探す
 // 人が指した手も、同じ輪郭の合わせ方で読み取る(Eyes.read)。
 // 使うのは画像、駒の形、「どのマスに何があるか」(前の局面と読み取った手からわかる)だけ。駒の正確な位置は受け取らない。
-import { SQ, TOP, squareXY } from "./sim.js";
+import { SQ, TOP, squareXY, seat } from "./sim.js";
 import { solve } from "./robot.js";
 
 // 1920x1080のカメラ(C920相当、焦点距離1360画素)の画像から、盤の写る中央の960x720だけを使う。
@@ -13,7 +13,7 @@ import { solve } from "./robot.js";
 export const CAMERA = { width: 960, height: 720, focal: 1360, spots: [-1, 1].map(s => [s * 0.8 * Math.cos(50 * Math.PI / 180) * Math.SQRT1_2, -0.8 * Math.cos(50 * Math.PI / 180) * Math.SQRT1_2, 0.8 * Math.sin(50 * Math.PI / 180)]) };
 const KIND = { k: "king", q: "queen", b: "bishop", n: "knight", r: "rook", p: "pawn" };
 const REACH = 0.006;                                           // マスの中心からこの範囲を探す(m)
-const SEEN = 15;                                               // 輪郭の明暗差がこれより小さければ「見つからない」とする。試した範囲では、空きマスは7以下、駒は24以上
+const SEEN = 13;                                               // 輪郭の明暗差がこれより小さければ「見つからない」とする。試した範囲では、空きマスは8以下、駒は18以上
 const TILES = [[205, 137, 40], [33, 96, 73]];                   // 昼の明かりで写したときの、薄い色と濃い色のマスの色(仮)
 const BLOCK = 16, HAND = 6;                                    // 手を探す区画の大きさ(画素)と、手とみなす区画の数
 const { width: W, height: H, focal: FOCAL } = CAMERA, MIDU = W / 2 - 0.5, MIDV = H / 2 - 0.5;
@@ -162,7 +162,7 @@ export function slicesOf(vertices, stride) {
 
 // 駒が(x, y)に立っているとき、画像に写る輪切りの列
 function ringsOf(project, slices, white, x, y) {
-  const s = white ? 1 : -1;                                    // 白は90度、黒は-90度回して置いてある
+  const s = white === seat.white ? 1 : -1;                     // 人の駒は90度、ロボットの駒は-90度回して置いてある
   const rings = slices.map(({ z, ring }) => ring.map(([a, b]) => project(x - s * b, y + s * a, TOP + z)));
   const turn = Math.sign(rings[0].reduce((t, p, i, r) => t + cross([0, 0], p, r[(i + 1) % r.length]), 0));
   const boxes = rings.map(r => [Math.min(...r.map(p => p[0])), Math.min(...r.map(p => p[1])), Math.max(...r.map(p => p[0])), Math.max(...r.map(p => p[1]))]);
@@ -332,7 +332,7 @@ export class Eyes {
           const i = (v * W + u) * 4, of = image => view.gain.map((g, k) => image.data[i + k] * g), a = of(before[c]), b = of(after[c]), diff = Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]);
           // 指の影が動いただけでも画像は変わるので、変わったうえに駒の色になった画素だけを数える
           const most = Math.max(...b), least = Math.min(...b);
-          if (diff > 60 && (white ? least > 90 : most < 95 && most - least < 0.35 * most + 8)) hit++;   // 黒い駒は、影になったマスと違って色味がない
+          if (diff > 60 && (white ? least > 58 && most - least < 0.45 * most : most < 95 && most - least < 0.35 * most + 8)) hit++;   // 駒は、影になっても盤や紙ほど色味がつかない
         }
       change.push(100 * hit / n);
       boxes.push(box);
