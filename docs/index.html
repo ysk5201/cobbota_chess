@@ -35,6 +35,7 @@ details{font-size:14px;color:var(--soft)}summary{cursor:pointer;min-height:32px;
 #result{position:absolute;top:20px;left:50%;translate:-50%;width:min(440px,calc(100% - 24px));background:var(--panel);border-radius:14px;padding:18px 22px 20px;text-align:center;box-shadow:0 12px 40px rgb(0 0 0/.4)}
 #result[hidden]{display:none}
 #result p{margin:0}#how{color:var(--accent);font-size:18px;font-weight:900}#who{font-size:36px;font-weight:900;line-height:1.25}#why{color:var(--soft);font-size:15px;margin:6px 0 14px!important;text-wrap:pretty}
+#ask{border:2px solid var(--accent);border-radius:12px;padding:14px;display:grid;gap:8px}#ask[hidden]{display:none}#ask p{margin:0;color:var(--soft);font-size:15px}#ask button{width:100%}#ask .row button{width:auto;flex:none}#likely{display:grid;gap:8px}#likely button{border-color:var(--ink)}
 #load{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:12px;background:var(--room);color:#fff;text-align:center;padding:24px}
 progress{width:min(280px,70vw);height:8px;accent-color:#fff}
 @media(max-width:820px){body{grid-template-columns:minmax(0,1fr);grid-template-rows:58dvh minmax(0,1fr)}main{height:58dvh}aside{height:auto;padding:14px 16px;gap:12px}h1{font-size:15px;color:var(--soft)}#turn{font-size:19px}#result{top:10px;padding:12px 16px 14px}#who{font-size:28px}#why{font-size:14px;margin:4px 0 10px!important}#doing{min-height:1.6em}}
@@ -50,11 +51,15 @@ progress{width:min(280px,70vw);height:8px;accent-color:#fff}
 <aside>
   <h1>COBOTTAとチェス</h1>
   <div aria-live="polite"><p id="turn">準備中</p><p id="doing"></p></div>
+  <section id="ask" aria-label="指した手の確認" hidden><p id="doubt"></p><div id="likely"></div>
+    <div class="row"><select id="others" aria-label="ほかの手"></select><button id="other">この手</button></div>
+    <button id="retake">駒を置き直して撮る</button><button id="takeback">駒を元に戻して、指し直す</button></section>
   <div class="row"><button id="new" class="main">新しい対局</button><button id="undo">待った</button></div>
   <dl><dt>ロボットが置いた駒</dt><dd id="count">0個</dd><dt>置いたずれ(平均)</dt><dd id="error">-</dd></dl>
   <figure><div class="pair"><canvas id="photo0" width="960" height="720" role="img" aria-label="左前のカメラの画像。見つけた駒に輪郭と十字の印が付く"></canvas><canvas id="photo1" width="960" height="720" role="img" aria-label="右前のカメラの画像。見つけた駒に輪郭と十字の印が付く"></canvas></div>
     <figcaption><strong>左前と右前のカメラ</strong> <span id="read">あなたが指すと撮影し、どの手かを読み取ります。</span> <span id="seen"></span> <span id="grip">駒を持ち上げるたびに、つかめたかを確かめます。</span> <span id="again"></span></figcaption></figure>
   <div class="row"><button id="fault" aria-pressed="false">次の1回、わざと空振りさせる</button></div>
+  <div class="row"><button id="sloppy" aria-pressed="false">次の1手を、マスの境目に置く</button></div>
   <div class="row"><button id="rest" aria-pressed="false">手を盤の上に置いたままにする</button></div>
   <fieldset><legend>あなたの駒</legend><div class="row" id="color"><button data-v="w">白(先に指す)</button><button data-v="b">黒</button></div></fieldset>
   <fieldset><legend>部屋の明かり</legend><div class="row" id="light"><button data-v="day">昼</button><button data-v="evening">夕方</button><button data-v="dim">暗め</button></div></fieldset>
@@ -66,7 +71,7 @@ progress{width:min(280px,70vw);height:8px;accent-color:#fff}
     <p>ロボットの動きと駒の接触は、物理エンジンMuJoCoがこの端末の中で計算しています。駒は指の摩擦だけで持ち上がります。</p>
     <p>盤、駒、指、カメラと箱の位置は、実機のために作った形と寸法です。色と重さはまだ仮のものです。</p>
     <p>手前と奥の列では手を傾けます。同じ傾きで運べないときは、途中で手首を半回転させ、駒がまっすぐ立つようにします。</p>
-    <p>あなたが選んだ手は、ロボットには知らせません。ロボットは、指す前の局面と2枚の画像を比べて手を読み取ります。</p>
+    <p>あなたが選んだ手は、ロボットには知らせません。ロボットは、指す前の局面と2枚の画像を比べて手を読み取ります。3回撮っても読み取れなければ、動かずに、どの手だったかをあなたに聞きます。</p>
     <p>あなたの駒は、マスの中心から最大3 mmずらして置いています。ロボットは盤のマス目からカメラの位置を求め、駒の輪郭を探してつかみます。</p>
     <p>駒を持ち上げるたびに、指の開きと、つかむ前と後の画像で確かめます。つかめていなければ、見直してやり直します。</p>
     <p>手が写っている間は、ロボットは手を読み取らずに待ちます。ロボットが動き始めた後の手は見ていないので、実機では腕の届く範囲に手を入れないでください。</p>

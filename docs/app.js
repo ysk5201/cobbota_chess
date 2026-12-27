@@ -162,13 +162,13 @@ function start(sim, model, bin) {
     marks.clear();
     const add = (g, ink, s, z) => { const m = new THREE.Mesh(g, inks[ink]); const [x, y] = squareXY(s); m.position.set(x, y, TOP + z); marks.add(m); };
     const last = game.history({ verbose: true }).pop();
-    if (last) { add(tile, "last", last.from, 0.0002); add(tile, "last", last.to, 0.0002); }
+    if (last && !asking) { add(tile, "last", last.from, 0.0002); add(tile, "last", last.to, 0.0002); }
     if (picked) {
       add(tile, "pick", picked, 0.0003);
       for (const m of game.moves({ square: picked, verbose: true })) add(m.captured ? ring : dot, "go", m.to, 0.0004);
     }
     if (cursor) add(tile, "key", cursor, 0.00035);
-    if (game.isCheck() && !sim.busy) {                          // 王手をかけられたキングのマスと、かけている駒
+    if (game.isCheck() && !sim.busy && !asking) {                          // 王手をかけられたキングのマスと、かけている駒
       const { king, by } = threat();
       add(tile, "king", king, 0.00025);
       for (const s of by) add(ring, "check", s, 0.0004);
@@ -294,15 +294,16 @@ function start(sim, model, bin) {
     if (name === "moved") note = "動いてしまった駒を、人に直してもらいました。";
   };
   $("rest").onclick = () => { sim.rest = !sim.rest; $("rest").setAttribute("aria-pressed", sim.rest); idle = 0; };
+  $("sloppy").onclick = () => { sim.sloppy = !sim.sloppy; $("sloppy").setAttribute("aria-pressed", sim.sloppy); };
   $("fault").onclick = () => { sim.fault = !sim.fault; $("fault").setAttribute("aria-pressed", sim.fault); };
 
   // ---- 対局 ----
-  let game = new Chess(), picked = null, cursor = null, thinking = false, ticket = 0, placed = 0, sum = 0, note = "";
+  let game = new Chess(), picked = null, cursor = null, thinking = false, ticket = 0, asking = null, placed = 0, sum = 0, note = "";
   const mine = () => seat.white ? "w" : "b", myTurn = () => game.turn() === mine() && !sim.busy && !thinking && !game.isGameOver();
   const NAMES = { p: "ポーン", n: "ナイト", b: "ビショップ", r: "ルーク", q: "クイーン", k: "キング" };
 
   function restore(pgn) {
-    ticket++; thinking = false; picked = null;
+    ticket++; thinking = false; picked = asking = null;
     game = new Chess();
     if (pgn) try { game.loadPgn(pgn); } catch { game = new Chess(); }
     $("rest").setAttribute("aria-pressed", false);
@@ -321,18 +322,50 @@ function start(sim, model, bin) {
       if (!r.ok && !r.piece.square) { note = "取った駒が箱に入らなかったので、入れ直しました。"; sim.put(r.piece, r.piece.slot); }
       refresh();
     });
-    let tries = 0;
+    $("sloppy").setAttribute("aria-pressed", !!sim.sloppy);
+    const known = r => {                                        // 手がわかったので、対局を続ける
+      asking = null; over = true;
+      $("read").textContent = r;
+      if (!game.isGameOver()) reply();
+      refresh();
+    };
+    // 駒をマスの中に置き直す。人の動作
+    const tidy = () => { const p = sim.on(m.to), [x, y] = squareXY(m.to), at = sim.position(p); if (Math.hypot(at[0] - x, at[1] - y) > 0.005) sim.handMove(p, sim.loose([x, y, TOP]), 0.9); };
+    const doubt = r => {                                        // 読み取れなかったので、人に聞く
+      if (asking) { asking.why = r.why; asking.hand = false; return refresh(); }
+      asking = {
+        why: r.why, moves: before.moves({ verbose: true }).filter(v => !v.promotion || v.promotion === "q"), likely: r.likely,
+        answer(san) {
+          if (san === m.san) { tidy(); return known(`あなたの答えから、${san}として続けます。`); }
+          before.move(san); store.set("pgn", before.pgn());     // 動かした駒と違う手を選んだら、盤の方を合わせる
+          restore(before.pgn());
+          note = "選んだ手に合わせて、盤の駒を並べ直しました。"; refresh();
+        },
+        retake() { asking = null; tries = 0; sim.queue = []; sim.steps = null; tidy(); watch(0.4); refresh(); },
+        takeback() { store.set("pgn", before.pgn()); restore(before.pgn()); },
+      };
+      $("read").textContent = "あなたの手を読み取れなかったので、動かずに答えを待っています。";
+      question();
+      refresh();
+    };
+    let tries = 0, over = false;
     const settle = () => {
       if (!robot) {                                             // ロボットには手を知らせず、画像から読み取らせる
+        if (over) return;                                       // 待っている間に人が答えた
         const r = read(before);
-        if (r.hand || (r.san !== m.san && ++tries < 3)) {       // 手が写っている間は待って撮り直す。それ以外の理由なら3回まで
-          $("read").textContent = `${r.why}。撮り直します。`;
-          return watch(0.4);
+        tries++;
+        if (r.san === m.san) return known(`あなたの手を${r.san}と読み取りました(${r.options}通りの候補から、${Math.round(r.ms)}ミリ秒)。`);
+        // 読み間違いは、実機では画面を見た人が気づく。ここでは、動かした駒と違うことがわかるので、すぐに聞く
+        if (r.san) return doubt({ ...r, why: `${r.san}と読み取りましたが、動かした駒と合いません` });
+        if (r.hand) {                                           // 手や物が写っている間は待つ。どかないようなら、聞きながら撮り続ける
+          if (tries >= 8) { doubt(r); asking.hand = true; refresh(); }
+          else $("read").textContent = `${r.why}。撮り直します。`;
+          return watch(asking ? 1.5 * speed : 0.4);
         }
-        $("read").textContent = r.san === m.san ? `あなたの手を${m.san}と読み取りました(${r.options}通りの候補から、${Math.round(r.ms)}ミリ秒)。`
-          : `あなたの手${m.san}を読み取れませんでした(${r.san ? r.san + "と判断" : r.why})。正しい手を教えて続けます。`;
+        if (tries >= 3) return doubt(r);
+        $("read").textContent = `${r.why}。撮り直します。`;
+        return watch(0.4);
       }
-      if (!robot && !game.isGameOver()) reply();
       refresh();
     };
     // 人の手が離れるのを待たずに撮り始める(eager)
@@ -341,6 +374,19 @@ function start(sim, model, bin) {
     store.set("pgn", game.pgn());
     refresh();
   }
+  // どの手だったかを人に聞く欄を作る
+  function question() {
+    const say = v => v.isKingsideCastle() || v.isQueensideCastle() ? `キャスリング(キングを${v.to}へ)`
+      : `${v.from}の${NAMES[v.piece]}${v.captured ? `で${v.isEnPassant() ? "" : v.to + "の"}${NAMES[v.captured]}を取る` : `を${v.to}へ`}${v.promotion ? "(クイーンに昇格)" : ""}`;
+    const { moves, likely } = asking, top = likely.map(s => moves.find(v => v.san === s)).filter(Boolean).slice(0, 3);
+    $("likely").replaceChildren(...top.map(v => Object.assign(document.createElement("button"), { textContent: say(v), onclick: () => asking.answer(v.san) })));
+    $("others").replaceChildren(new Option(top.length ? "ほかの手" : "指した手を選ぶ", ""), ...moves.filter(v => !top.includes(v)).map(v => new Option(say(v), v.san)));
+    $("other").disabled = true;
+  }
+  $("others").onchange = () => { $("other").disabled = !$("others").value; };
+  $("other").onclick = () => asking.answer($("others").value);
+  $("retake").onclick = () => asking.retake();
+  $("takeback").onclick = () => asking.takeback();
   let worker = null;
   async function ask(pgn, level) {
     try {
@@ -377,7 +423,7 @@ function start(sim, model, bin) {
   }
   let closed = false;                                           // 結果の表示を閉じて、盤を見ているか
   function announce() {
-    const end = sim.busy ? null : outcome();                    // 最後の駒が置かれてから知らせる
+    const end = sim.busy || asking ? null : outcome();                    // 最後の駒が置かれてから知らせる
     if (!end) closed = false;
     $("result").hidden = !end || closed;
     if (end) for (const k of ["how", "who", "why"]) $(k).textContent = end[k];
@@ -387,7 +433,15 @@ function start(sim, model, bin) {
   function refresh() {
     const end = announce();
     let head, body = "";
-    if (end) {
+    if ($("ask").hidden === !!asking) {
+      $("ask").hidden = !asking;
+      if (asking) $("ask").parentElement.scrollTop = 0;
+    }
+    if (asking) {
+      head = "どの手を指しましたか?";
+      body = "ロボットは、答えがわかるまで動きません。";
+      $("doubt").textContent = asking.hand ? `${asking.why}。盤の外に出してください。それでも進まなければ、下から選んでください。` : `カメラでは決められませんでした(${asking.why})。指した手を選んでください。`;
+    } else if (end) {
       head = `${end.how}。${end.who}`;
       body = "「新しい対局」でもう一度指せます。";
     } else if (game.turn() === mine() && !sim.busy) {
@@ -402,6 +456,7 @@ function start(sim, model, bin) {
     $("rest").disabled = !myTurn() && !sim.rest;
     $("undo").disabled = game.history().length < (seat.white ? 1 : 2);   // 人がまだ指していなければ戻せない
     const h = game.history(), rows = [];
+    if (asking) h[h.length - 1] = "?";                         // ロボットは、まだこの手を知らない
     for (let i = 0; i < h.length; i += 2) {
       const li = document.createElement("li");
       for (const t of [`${i / 2 + 1}.`, h[i], h[i + 1] ?? ""]) li.append(Object.assign(document.createElement("span"), { textContent: t }));
