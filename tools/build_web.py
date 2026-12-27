@@ -21,7 +21,10 @@ OUT = ROOT / "docs/models"
 PARTS = ROOT / "assets/cobotta_chess_parts"
 TIP = 130                                                       # J6の面から指先まで(mm)
 RUBBER = (10, 1, 30, 0.25)                                      # 指に貼るゴムの幅、厚さ、長さと、指が閉じたときの中央の面からのすき間
-VMAX = np.radians([23, 22, 42, 42, 42, 64])                     # 関節の速度の上限
+# 関節の速度と加速度の上限。公式ROSパッケージ(f489272)の denso_cobotta_moveit_config/config/joint_limits.yaml の値(rad/s, rad/s^2)。
+# 公式のファイルにも「正しくないかもしれない」と書かれている
+VMAX = np.array([0.4031710572, 0.3921754829, 0.725707903, 0.7391469382, 0.7391469382, 1.1093312726])
+AMAX = np.array([1.46607, 1.46607, 2.44346, 3.29867, 3.29867, 4.88692])
 # つかむときの指先の高さ(駒の底から)。実機用の計画の値(pieces/classic_profiles.py の GRASP_TIP)
 GRASP = {"king": 35.9, "queen": 36.5, "bishop": 24.1, "knight": 11.4, "rook": 22.7, "pawn": 20.2}
 PIECES = list(GRASP)
@@ -145,8 +148,8 @@ def main():
     data = {
         "meshes": meshes, "pieces": pieces, "finger": slabs, "gap": 2 * RUBBER[3] / 1e3,
         "joints": [{"pos": xyz(joints[j].find("origin")).tolist(), "axis": np.abs(xyz(joints[j].find("axis"))).tolist(),
-                    "lower": float(lo), "upper": float(hi), "vmax": v}
-                   for j, lo, hi, v in zip(ARM_JOINTS, robot.lower, robot.upper, VMAX.tolist())],
+                    "lower": float(lo), "upper": float(hi), "vmax": v, "amax": a}
+                   for j, lo, hi, v, a in zip(ARM_JOINTS, robot.lower, robot.upper, VMAX.tolist(), AMAX.tolist())],
         "ik": {k: float(getattr(robot, k)) for k in
                ("shoulder_z", "upper_arm", "forearm", "elbow_skew", "wrist_side", "wrist_len", "tip")}}
     OUT.mkdir(parents=True, exist_ok=True)

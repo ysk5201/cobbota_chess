@@ -1,7 +1,7 @@
 // MuJoCoの世界と、ロボット・駒の操作。画面には依存しない(Nodeでも動く)。
 // 世界座標: 原点は盤の底面中央、xは人から見て右、yは人からロボットへ、zは上。
 // 人が白ならxはa→h、yは1→8。人が黒なら盤を180度回す(マスの色は変わらない)
-import { Arm, TILTS } from "./robot.js";
+import { Arm, SOFT, TILTS } from "./robot.js";
 
 // 配置(m)。実機の資料の値
 export const SQ = 0.034, TOP = 0.002;                           // 1マスの大きさ、盤の上面の高さ
@@ -9,7 +9,7 @@ const BASE_Y = 0.216;                                           // 盤の中心�
 export const BOX = { x: 0.181, y: BASE_Y - 0.148, w: 0.070, d: 0.090, h: 0.040, wall: 0.003 };   // 取った駒の箱(左右に1つずつ)。内寸と高さ
 const NAMES = { k: "king", q: "queen", b: "bishop", n: "knight", r: "rook", p: "pawn" };
 const LABEL = { king: "キング", queen: "クイーン", bishop: "ビショップ", knight: "ナイト", rook: "ルーク", pawn: "ポーン" };
-const CLOSE = 0.3;            // 指を開閉する時間(秒)
+const FINGER_SPEED = 0.04;    // 指(片側)の速さの上限(m/s)。公式の設定の値
 const LOOSE = 0.003;          // 人が置く駒の、マスの中心からのずれの最大(m)
 const CLEAR = 0.062 + 0.008, SPEED = 1;                         // 運ぶ駒の底の高さ(盤の上から)。キングの頭より8 mm上
 const HOME = { p: [0.17, 0, 0.2], tilt: 0, spin: 0 };           // 待つ位置(ロボット座標)。ここにいる間は、2台のカメラから盤全体が見える
@@ -312,7 +312,7 @@ export class Sim {
     const route = this.chooseRoute(p, from, to, low), steps = [];
     this.moving = p;
     const go = (label, { paths }) => paths.forEach((path, i) => steps.push({ label, path, time: path.time + (i === paths.length - 1 ? 0.12 : 0) }));
-    const grip = (label, open) => steps.push({ label, open, time: CLOSE + 0.15 });
+    const grip = (label, open) => steps.push({ label, open, time: 1 });
     grip("指を開いています", route.open);
     go(`${note}の上へ動いています`, route.above);
     steps.push({ label: "カメラで、つかむ前を撮っています", time: 0.1, end: () => this.eyes.before(this.tipNow()) });
@@ -400,8 +400,13 @@ export class Sim {
       const s = this.steps[0];
       if (s.path) s.path.at(this.t).forEach((v, i) => { this.d.ctrl[i] = v; });
       if (s.open !== undefined) {                               // 指は一気に閉じず、少しずつ動かす
-        if (this.t === 0) this.wasOpen = this.d.ctrl[6];
-        this.d.ctrl[6] = this.wasOpen + (s.open - this.wasOpen) * Math.min(1, this.t / CLOSE);
+        if (this.t === 0) {
+          this.wasOpen = this.d.qpos[6];                      // 駒をはさんでいるときは、指令の値よりも開いた所で止まっている
+          this.span = Math.max(0.1, 1.5 * Math.abs(s.open - this.wasOpen) / (FINGER_SPEED * SOFT.rate * 0.98));   // 途中の最高の速さは平均の1.5倍
+          s.time = this.span + 0.15;
+        }
+        const u = Math.min(1, this.t / this.span);
+        this.d.ctrl[6] = this.wasOpen + (s.open - this.wasOpen) * (3 * u * u - 2 * u ** 3);
       }
       this.t += dt;
       if (this.t >= s.time) {
