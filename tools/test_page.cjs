@@ -86,21 +86,6 @@ const server = http.createServer((q, r) => {
       assert(await t.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "横にはみ出す"); if (out) await t.page.screenshot({ path: `${out}/ask-phone.png` });
       assert(await t.page.isDisabled("#other")); await t.page.selectOption("#others", "a3"); await t.page.click("#other"); await t.ready(); assert.match(await t.text("moves"), /1\.a3\S+/); await t.done("ask-other");
     },
-    // 読み間違えたとき、「ちがう」を押した場合と、押さなかった場合
-    async ちがうと言う(t = open(desk)) {
-      t = await t; await t.page.click("#mishear"); await t.move("e2", "e4"); await t.page.waitForSelector("#heard", { timeout: 60000 });
-      const said = await t.page.evaluate(() => { const s = document.getElementById("said").textContent; document.getElementById("deny").click(); return s; });   // 描画が遅い環境でも、3秒以内に押す
-      assert.doesNotMatch(said, /e2のポーンをe4へ/); assert(!await t.page.isVisible("#heard")); assert.match(await t.text("doubt"), /ではなかった/); assert.equal(await t.text("moves"), "1.?");
-      assert.doesNotMatch(await t.text("likely"), new RegExp(said)); await t.page.waitForTimeout(4000); assert.equal(await t.text("moves"), "1.?");
-      await t.page.click("#likely button:has-text('e2のポーンをe4へ')"); await t.ready(); assert.match(await t.text("moves"), /1\.e4\S+/); await t.done("deny");
-    },
-    async ちがうと言わない(t = open(phone)) {
-      t = await t; await t.page.click("#mishear"); await t.move("d2", "d4"); await t.page.waitForSelector("#heard", { timeout: 60000 }); if (out) await t.page.screenshot({ path: `${out}/heard-phone.png` });
-      await t.page.waitForSelector("#ask", { timeout: 60000 }); assert.match(await t.text("doubt"), /実機では気づかず/);
-      await t.page.click("#takeback"); await t.ready(); await t.move("d2", "d4"); await t.page.waitForSelector("#heard", { timeout: 60000 }); assert.equal(await t.text("said"), "d2のポーンをd4へ");
-      await t.page.evaluate(() => document.getElementById("deny").click()); await t.page.click("#retake"); await t.page.waitForSelector("#heard", { timeout: 60000 }); const start = Date.now();   // 正しく読めていても、押せば止まる
-      await t.page.waitForFunction(() => document.getElementById("heard").hidden); assert(Date.now() - start > 2500); await t.ready(); assert.match(await t.text("moves"), /1\.d4\S+/); await t.done("heard-end");
-    },
     // 境目に置いた手を、読めたことにしないか。正しい手が候補の上位3つに入るか
     ...Object.fromEntries([1, 2].map(seed => [`境目${seed}`, async () => {
       const t = await open(desk);

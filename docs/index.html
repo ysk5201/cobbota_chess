@@ -35,7 +35,6 @@ details{font-size:14px;color:var(--soft)}summary{cursor:pointer;min-height:32px;
 #result{position:absolute;top:20px;left:50%;translate:-50%;width:min(440px,calc(100% - 24px));background:var(--panel);border-radius:14px;padding:18px 22px 20px;text-align:center;box-shadow:0 12px 40px rgb(0 0 0/.4)}
 #result[hidden]{display:none}
 #result p{margin:0}#how{color:var(--accent);font-size:18px;font-weight:900}#who{font-size:36px;font-weight:900;line-height:1.25}#why{color:var(--soft);font-size:15px;margin:6px 0 14px!important;text-wrap:pretty}
-#heard{position:absolute;top:20px;left:50%;translate:-50%;width:min(440px,calc(100% - 24px));background:var(--panel);border-radius:14px;padding:12px 14px 16px 20px;box-shadow:0 12px 40px rgb(0 0 0/.4);display:grid;grid-template-columns:1fr auto;gap:0 12px;overflow:hidden}#heard[hidden]{display:none}#heard p{margin:0;font-size:14px;color:var(--soft)}#heard #said{grid-row:2;font-size:20px;font-weight:900;line-height:1.3;color:var(--ink)}#deny{grid-area:1/2/3/3;align-self:center;background:var(--accent);border-color:var(--accent);color:var(--on)}#heard i{position:absolute;left:0;bottom:0;height:5px;width:100%;background:var(--accent);transform-origin:left;animation:left 3s linear forwards}@keyframes left{to{transform:scaleX(0)}}
 #ask{border:2px solid var(--accent);border-radius:12px;padding:14px;display:grid;gap:8px}#ask[hidden]{display:none}#ask p{margin:0;color:var(--soft);font-size:15px}#ask button{width:100%}#ask .row button{width:auto;flex:none}#likely{display:grid;gap:8px}#likely button{border-color:var(--ink)}
 #load{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:12px;background:var(--room);color:#fff;text-align:center;padding:24px}
 progress{width:min(280px,70vw);height:8px;accent-color:#fff}
@@ -47,7 +46,6 @@ progress{width:min(280px,70vw);height:8px;accent-color:#fff}
 <main>
   <canvas id="view" tabindex="0" aria-label="チェス盤とロボット。矢印キーでマスを選び、Enterで駒を持つ・置く"></canvas>
   <section id="result" aria-label="対局の結果" hidden><p id="how"></p><p id="who"></p><p id="why"></p><div class="row"><button id="rematch" class="main">もう一度指す</button><button id="close">盤を見る</button></div></section>
-  <section id="heard" role="status" hidden><p>読み取った手</p><p id="said"></p><button id="deny">ちがう</button><i></i></section>
   <div id="load"><strong id="loadText">物理エンジンを読み込んでいます</strong><progress id="bar" max="1" value="0"></progress></div>
 </main>
 <aside>
@@ -62,7 +60,6 @@ progress{width:min(280px,70vw);height:8px;accent-color:#fff}
     <figcaption><strong>左前と右前のカメラ</strong> <span id="read">あなたが指すと撮影し、どの手かを読み取ります。</span> <span id="seen"></span> <span id="grip">駒を持ち上げるたびに、つかめたかを確かめます。</span> <span id="again"></span></figcaption></figure>
   <div class="row"><button id="fault" aria-pressed="false">次の1回、わざと空振りさせる</button></div>
   <div class="row"><button id="sloppy" aria-pressed="false">次の1手を、マスの境目に置く</button></div>
-  <div class="row"><button id="mishear" aria-pressed="false">次の1手を、読み間違えさせる</button></div>
   <div class="row"><button id="rest" aria-pressed="false">手を盤の上に置いたままにする</button></div>
   <fieldset><legend>あなたの駒</legend><div class="row" id="color"><button data-v="w">白(先に指す)</button><button data-v="b">黒</button></div></fieldset>
   <fieldset><legend>部屋の明かり</legend><div class="row" id="light"><button data-v="day">昼</button><button data-v="evening">夕方</button><button data-v="dim">暗め</button></div></fieldset>
@@ -74,7 +71,7 @@ progress{width:min(280px,70vw);height:8px;accent-color:#fff}
     <p>ロボットの動きと駒の接触は、物理エンジンMuJoCoがこの端末の中で計算しています。駒は指の摩擦だけで持ち上がります。</p>
     <p>盤、駒、指、カメラと箱の位置は、実機のために作った形と寸法です。色と重さはまだ仮のものです。</p>
     <p>手前と奥の列では手を傾けます。同じ傾きで運べないときは、途中で手首を半回転させ、駒がまっすぐ立つようにします。</p>
-    <p>あなたが選んだ手は、ロボットには知らせません。ロボットは、指す前の局面と2枚の画像を比べて手を読み取ります。3回撮っても読み取れなければ、動かずに、どの手だったかをあなたに聞きます。読み取った手は、動き出す前に3秒間表示します。違っていたら「ちがう」を押してください。</p>
+    <p>あなたが選んだ手は、ロボットには知らせません。ロボットは、指す前の局面と2枚の画像を比べて手を読み取ります。3回撮っても読み取れなければ、動かずに、どの手だったかをあなたに聞きます。</p>
     <p>あなたの駒は、マスの中心から最大3 mmずらして置いています。ロボットは盤のマス目からカメラの位置を求め、駒の輪郭を探してつかみます。</p>
     <p>駒を持ち上げるたびに、指の開きと、つかむ前と後の画像で確かめます。つかめていなければ、見直してやり直します。</p>
     <p>手が写っている間は、ロボットは手を読み取らずに待ちます。ロボットが動き始めた後の手は見ていないので、実機では腕の届く範囲に手を入れないでください。</p>
