@@ -143,7 +143,7 @@ function start(sim, model, bin) {
   // マスの印: 選んだ駒、行けるマス、直前の手、キーボードの位置
   const tile = new THREE.PlaneGeometry(SQ, SQ), dot = new THREE.CircleGeometry(0.0052, 24), ring = new THREE.RingGeometry(0.0135, 0.0162, 40);
   const flat = (color, opacity) => new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false });
-  const inks = { last: flat(0xffd54a, 0.38), pick: flat(0xe2562f, 0.75), go: flat(0xe2562f, 0.95), key: flat(0x2f9bff, 0.6) };
+  const inks = { last: flat(0xffd54a, 0.38), pick: flat(0xe2562f, 0.75), go: flat(0xe2562f, 0.95), key: flat(0x2f9bff, 0.6), king: flat(0xff1f2e, 0.8), check: flat(0xff1f2e, 0.95) };
   inks.go.depthTest = false;                                    // 行き先は手前の駒に隠れても見せる
   const marks = new THREE.Group();
   // マスの名前。実機の盤には書いていないので、カメラには写さない
@@ -168,6 +168,11 @@ function start(sim, model, bin) {
       for (const m of game.moves({ square: picked, verbose: true })) add(m.captured ? ring : dot, "go", m.to, 0.0004);
     }
     if (cursor) add(tile, "key", cursor, 0.00035);
+    if (game.isCheck() && !sim.busy) {                          // 王手をかけられたキングのマスと、かけている駒
+      const { king, by } = threat();
+      add(tile, "king", king, 0.00025);
+      for (const s of by) add(ring, "check", s, 0.0004);
+    }
   }
 
   const seats = { seat: [[0, -0.53, 0.8], [0, 0.03, 0.03]], side: [[-0.95, -0.12, 0.42], [0, 0.1, 0.12]], top: [[0, -0.12, 1.05], [0, 0.03, 0]] };
@@ -352,10 +357,38 @@ function start(sim, model, bin) {
     worker?.terminate(); worker = null;                         // 取り消した手をまだ考えていたら止める
     ask(game.pgn(), $("level").value).then(san => { if (id === ticket) { thinking = false; play(san); } });
   }
+  // 王手をかけられているキングのマスと、かけている駒のマス
+  const threat = () => {
+    const king = game.findPiece({ type: "k", color: game.turn() })[0];
+    return { king, by: game.attackers(king, game.turn() === "w" ? "b" : "w") };
+  };
+  // 対局の結果。終わっていなければnull
+  function outcome() {
+    if (!game.isGameOver()) return null;
+    const side = c => c === "w" ? "白" : "黒", moves = `${Math.ceil(game.history().length / 2)}手目で終わりました。`;
+    if (game.isCheckmate()) {
+      const won = game.turn() !== mine(), by = threat().by.map(s => `${s}の${NAMES[game.get(s).type]}`).join("と");
+      return { how: "チェックメイト", who: won ? "あなたの勝ち" : "ロボットの勝ち", why: `${by}が${side(game.turn())}のキングをねらっていて、逃げることも防ぐこともできません。${moves}` };
+    }
+    const why = game.isStalemate() ? `${side(game.turn())}はチェックされていませんが、指せる手がありません(ステイルメイト)。`
+      : game.isInsufficientMaterial() ? "残った駒では、どちらもチェックメイトにできません。"
+      : game.isThreefoldRepetition() ? "同じ局面が3回現れました。" : "駒を取る手もポーンを動かす手もないまま、お互いに50手指しました。";
+    return { how: "対局終了", who: "引き分け", why: why + moves };
+  }
+  let closed = false;                                           // 結果の表示を閉じて、盤を見ているか
+  function announce() {
+    const end = sim.busy ? null : outcome();                    // 最後の駒が置かれてから知らせる
+    if (!end) closed = false;
+    $("result").hidden = !end || closed;
+    if (end) for (const k of ["how", "who", "why"]) $(k).textContent = end[k];
+    return end;
+  }
+  $("close").onclick = () => { closed = true; announce(); canvas.focus(); };
   function refresh() {
+    const end = announce();
     let head, body = "";
-    if (game.isGameOver() && !sim.busy) {
-      head = game.isCheckmate() ? (game.turn() !== mine() ? "チェックメイト。あなたの勝ち" : "チェックメイト。ロボットの勝ち") : "引き分け";
+    if (end) {
+      head = `${end.how}。${end.who}`;
       body = "「新しい対局」でもう一度指せます。";
     } else if (game.turn() === mine() && !sim.busy) {
       head = game.isCheck() ? "チェックされています" : "あなたの番です";
@@ -419,7 +452,7 @@ function start(sim, model, bin) {
 
   const sit = white => { seat.white = white; store.set("color", white ? "w" : "b"); nameSquares(); };
   const fresh = () => { placed = sum = 0; note = ""; store.set("pgn", ""); sit($("color").querySelector("[aria-pressed=true]").dataset.v === "w"); restore(""); };
-  $("new").onclick = fresh;
+  $("new").onclick = $("rematch").onclick = fresh;
   // 色を選ぶと、対局の途中なら次の対局から、まだ指していなければすぐに変わる
   $("color").onclick = e => {
     if (!e.target.dataset.v) return;

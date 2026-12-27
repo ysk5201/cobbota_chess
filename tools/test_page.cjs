@@ -87,7 +87,26 @@ const server = http.createServer((q, r) => {
     },
     async 昇格と詰み(t = open(desk, "7k/P7/6K1/8/8/8/8/8 w - - 0 1")) {
       t = await t; await t.move("a7", "a8"); await t.page.waitForFunction(() => document.getElementById("turn").textContent.includes("あなたの勝ち"), null, { timeout: 30000 });
-      assert.match(await t.text("moves"), /a8=Q#/); await t.done("mate");
+      assert.match(await t.text("moves"), /a8=Q#/);
+      assert(await t.page.isVisible("#result")); assert.equal(await t.text("how"), "チェックメイト"); assert.equal(await t.text("who"), "あなたの勝ち"); assert.match(await t.text("why"), /a8のクイーンが黒のキング/);
+      await t.page.screenshot({ path: `${out ?? require("os").tmpdir()}/win.png` });
+      await t.page.click("#close"); assert(!await t.page.isVisible("#result")); assert.match(await t.text("turn"), /あなたの勝ち/);
+      await t.page.click("#undo"); await t.ready(); assert.match(await t.text("turn"), /あなたの番/); assert(!await t.page.isVisible("#result"));
+      await t.move("a7", "a8"); await t.page.waitForSelector("#result", { timeout: 30000 });
+      await t.page.reload(); await t.page.waitForSelector("#result", { timeout: 60000 });                    // 開き直しても結果が出る
+      await t.page.click("#rematch"); await t.ready(); assert(!await t.page.isVisible("#result")); assert.equal(await t.text("moves"), ""); await t.done("mate");
+    },
+    // ロボットに詰まされる。ロボットは1手で詰む手を見つける
+    async ロボットの勝ち(t = open(phone, "8/8/8/8/8/5k2/4q2P/7K w - - 0 1")) {
+      t = await t; await t.move("h2", "h4"); await t.page.waitForSelector("#result", { timeout: 150000 });
+      assert.equal(await t.text("how"), "チェックメイト"); assert.equal(await t.text("who"), "ロボットの勝ち"); assert.match(await t.text("moves"), /#/); await t.done("lose");
+    },
+    async 引き分け(t = open(desk, "7k/8/6K1/8/8/8/8/5Q2 w - - 0 1")) {
+      t = await t; await t.move("f1", "f7"); await t.page.waitForSelector("#result", { timeout: 60000 });
+      assert.equal(await t.text("who"), "引き分け"); assert.match(await t.text("why"), /ステイルメイト/); await t.done("draw");
+    },
+    async チェック中の表示(t = open(desk, "4k3/8/8/8/8/8/4r3/4K3 w - - 0 1")) {
+      t = await t; assert.match(await t.text("turn"), /チェックされて/); assert(!await t.page.isVisible("#result")); await t.done("check");
     },
     // 本物のカメラ画像で位置を求めながら、ロボットに続けて指させる。配置の違う対局を並べて行う
     ...Object.fromEntries([1, 2, 3, 4].map(seed => [`カメラで対局${seed}`, async () => {
