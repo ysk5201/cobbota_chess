@@ -2,14 +2,16 @@
 //   1. 盤の四隅の緑の印を見つけ、カメラの位置と向きを求める
 //   2. 駒の形とカメラの位置から、画像に写るはずの輪郭を計算する
 //   3. 輪郭をずらしながら、明暗の境目に最もよく重なる位置を探す
-// 使うのは画像、駒の形、「どのマスに何があるか」(指し手からわかる)だけ。駒の正確な位置は受け取らない。
+// 人が指した手も、同じ輪郭の合わせ方で読み取る(Eye.read)。
+// 使うのは画像、駒の形、「どのマスに何があるか」(前の局面と読み取った手からわかる)だけ。駒の正確な位置は受け取らない。
 import { SQ, TOP, squareXY } from "./sim.js";
 
 export const CAMERA = { size: 1080, fov: 30, height: 0.62 };   // 画像の一辺(画素)、画角(度)、机からの高さ(m)
 export const MARKS = [[-0.0955, 0.0945], [0.0955, 0.0945], [-0.0955, -0.0945], [0.0955, -0.0945]];
 const FOCAL = CAMERA.size / 2 / Math.tan(CAMERA.fov * Math.PI / 360), MID = CAMERA.size / 2 - 0.5;
+const KIND = { k: "king", q: "queen", b: "bishop", n: "knight", r: "rook", p: "pawn" };
 const REACH = 0.0045;                                          // マスの中心からこの範囲を探す(m)
-const SEEN = 20;                                               // 輪郭の明暗差がこれより小さければ「見つからない」とする
+const SEEN = 28;                                               // 輪郭の明暗差がこれより小さければ「見つからない」とする。試した範囲では、空きマスは24以下、駒は31以上
 
 // 緑の画素を画像の四分割ごとに集める。中央値のまわりだけで重心をとり、離れた所に紛れた画素を除く
 function findMarks({ data, width, height }) {
@@ -130,27 +132,31 @@ export class Eye {
   // shapes: 駒の種類 → slicesOf() の結果
   constructor(shapes) { this.shapes = shapes; }
 
-  // image: {data(RGBA), width, height}、pieces: [{type, white, square}]
-  look(image, pieces) {
-    const start = performance.now(), marks = findMarks(image);
+  // 画像からカメラの姿勢を求め、「駒pがマスにあるとしたらどこか」を調べる関数fitを返す。印が見えなければnull
+  // image: {data(RGBA), width, height}、p: {type, white, square}
+  open(image) {
+    const marks = findMarks(image);
     if (!marks) return null;
     const project = calibrate(marks), { data, width, height } = image;
-    const found = pieces.map(p => {
+    const fit = p => {
       const pick = (u, v, c) => {
         const i = Math.floor(u), j = Math.floor(v);
         if (i < 0 || j < 0 || i >= width - 1 || j >= height - 1) return 0;
         const f = u - i, g = v - j, k = (j * width + i) * 4 + c, w = width * 4;
         return (data[k] * (1 - f) + data[k + 4] * f) * (1 - g) + (data[k + w] * (1 - f) + data[k + w + 4] * f) * g;
       };
-      // 黒い駒は明るさ(赤の成分)、白い駒は色味(青と赤の比)を見る。白い駒と薄い色のマスは明るさがほぼ同じで、影でも変わるため
-      const at = p.white ? (u, v) => 300 * pick(u, v, 2) / Math.max(20, pick(u, v, 0)) : (u, v) => pick(u, v, 0);
-      const sign = p.white ? 1 : -1;
-      // 輪郭の内と外の明暗差の平均。1点だけ強い境目に引かれないよう、差には上限を設ける
+      const red = (u, v) => pick(u, v, 0), blue = (u, v) => pick(u, v, 2), tint = (u, v) => 300 * blue(u, v) / Math.max(70, red(u, v));
+      // 輪郭をまたぐ明暗差。黒い駒は明るさ(赤の成分)を見る。
+      // 白い駒は薄い色のマスと明るさが近いので、色味(青と赤の比)も見る。影の中では色味の差が消えるが、明るさの差が出るので、大きい方を使う
+      const across = p.white
+        ? (a, b, c, d) => Math.max(tint(a, b) - tint(c, d), (blue(a, b) - blue(c, d)) * 0.6)
+        : (a, b, c, d) => red(c, d) - red(a, b);
+      // 輪郭全体の平均。1点だけ強い境目に引かれないよう、差には上限を設ける
       const score = (points, du, dv, gap) => {
         let s = 0;
         for (const [u, v, nu, nv] of points) {
-          const d = sign * (at(u + du - nu * gap, v + dv - nv * gap) - at(u + du + nu * gap, v + dv + nv * gap));
-          s += Math.max(-15, Math.min(45, d));
+          const d = across(u + du - nu * gap, v + dv - nv * gap, u + du + nu * gap, v + dv + nv * gap);
+          s += Math.max(-45, Math.min(45, d));
         }
         return s / points.length;
       };
@@ -172,7 +178,40 @@ export class Eye {
         y += (a * move[1] - c * move[0]) / det / 1000;
       }
       return { x, y, score: best, ok: best > SEEN, outline: outline(project, this.shapes[p.type], p.white, x, y), centre: project(x, y, TOP) };
-    });
-    return { found, marks, ms: performance.now() - start };
+    };
+    return { marks, fit };
+  }
+
+  // 何がどのマスにあるかわかっている駒の、正確な位置を求める
+  look(image, pieces) {
+    const start = performance.now(), view = this.open(image);
+    return view && { found: pieces.map(view.fit), marks: view.marks, ms: performance.now() - start };
+  }
+
+  // 人が指した手を読み取る。gameは指す前の対局(chess.js)。
+  // 指せる手ごとに、指した後の盤が画像とどれだけ合うかを点数にし、最も合う手を選ぶ。「まだ指していない」も候補に入れる
+  read(image, game) {
+    const start = performance.now(), view = this.open(image);
+    if (!view) return { why: "四隅の印が見えません" };
+    const now = () => Object.fromEntries(game.board().flat().filter(Boolean).map(c => [c.square, { type: KIND[c.type], white: c.color === "w", square: c.square }]));
+    const before = now(), options = [{ san: null, board: before }];
+    for (const san of game.moves()) { game.move(san); options.push({ san, board: now() }); game.undo(); }
+    const name = p => p ? p.type + p.white : "";
+    const squares = new Set(options.flatMap(o => [...new Set([...Object.keys(o.board), ...Object.keys(before)])].filter(s => name(o.board[s]) !== name(before[s]))));
+    const totals = options.map(() => 0);
+    for (const s of squares) {
+      const scores = { };                                      // このマスにありうる駒ごとの、輪郭の合い具合
+      for (const o of options) if (o.board[s]) scores[name(o.board[s])] ??= view.fit(o.board[s]).score;
+      const most = Math.max(...Object.values(scores));
+      options.forEach((o, i) => { totals[i] += o.board[s] ? scores[name(o.board[s])] - SEEN : SEEN - most; });
+    }
+    const order = totals.map((t, i) => i).sort((a, b) => totals[b] - totals[a]), [first, second] = order;
+    const best = options[first], margin = totals[first] - (totals[second] ?? -99);
+    // 選んだ手のとおりなら、盤上のすべての駒が見つかるはず。違えば、反則の手か、手や物が写り込んでいる
+    const missing = Object.values(best.board).filter(p => !view.fit(p).ok).map(p => p.square);
+    // 取った手なら、そのマスには前にいた駒より新しい駒の方がよく合うはず
+    const stays = Object.values(best.board).filter(p => before[p.square] && name(before[p.square]) !== name(p) && view.fit(before[p.square]).score > view.fit(p).score - 5).map(p => p.square);
+    const why = stays.length ? `${stays.join("、")}の駒が取られずに残っています` : missing.length ? `${missing.join("、")}の駒が見つかりません` : margin < 8 ? "2つの手の見分けがつきません" : best.san ? "" : "まだ指していません";
+    return { san: why ? null : best.san, why, margin, options: options.length - 1, ms: performance.now() - start };
   }
 }

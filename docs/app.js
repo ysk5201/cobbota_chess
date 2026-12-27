@@ -34,7 +34,7 @@ try {
   let camera = null;
   const sim = new Sim(mj, model, on => camera(on));
   camera = start(sim, model, bin.buffer);
-  if (location.hash === "#test") window.robot = { sim, camera };   // tools/test_page.cjs が答え合わせに使う
+  if (location.hash === "#test") window.robot = { sim, camera, read: camera.read, view: camera.view };   // tools/test_page.cjs が答え合わせに使う
   $("load").remove();
 } catch (e) {
   console.error(e);
@@ -185,7 +185,7 @@ function start(sim, model, bin) {
   above.position.set(slip(0.008), slip(0.008), CAMERA.height + slip(0.008));
   above.lookAt(slip(0.008), slip(0.008), TOP);
   let seen = 0, off = 0;
-  function shoot(on) {
+  function photograph() {
     pose();
     marks.visible = false;                                      // 人のための印は写さない
     renderer.setRenderTarget(target);
@@ -195,8 +195,12 @@ function start(sim, model, bin) {
     marks.visible = true;
     for (let v = 0; v < N; v++) photo.data.set(raw.subarray((N - 1 - v) * N * 4, (N - v) * N * 4), v * N * 4);
     for (let i = 0; i < photo.data.length; i++) if (i % 4 !== 3) photo.data[i] += (Math.random() + Math.random() - 1) * 12;   // 撮像素子のノイズ
-    const result = eye.look(photo, on);
     sheet.putImageData(photo, 0, 0);
+    return photo;
+  }
+  const read = before => eye.read(photograph(), before);
+  function shoot(on) {
+    const result = eye.look(photograph(), on);
     if (!result) { $("seen").textContent = "四隅の印が見えません。マスの中心にあるものとして動かします。"; return on.map(() => null); }
     sheet.lineWidth = 3;
     on.forEach((p, i) => {
@@ -228,6 +232,8 @@ function start(sim, model, bin) {
   }
   function play(move) {
     picked = null; note = "";
+    const before = new Chess();
+    before.loadPgn(game.pgn());
     const m = game.move(move), robot = m.color === "b";
     playMove(sim, m, robot, r => {
       placed++; sum += r.error;
@@ -235,6 +241,11 @@ function start(sim, model, bin) {
       refresh();
     });
     sim.then(() => {
+      if (!robot) {                                             // ロボットには手を知らせず、画像から読み取らせる
+        const r = read(before);
+        $("read").textContent = r.san === m.san ? `あなたの手を${m.san}と読み取りました(${r.options}通りの候補から、${Math.round(r.ms)}ミリ秒)。`
+          : `あなたの手${m.san}を読み取れませんでした(${r.san ? r.san + "と判断" : r.why})。正しい手を教えて続けます。`;
+      }
       if (!robot && !game.isGameOver()) reply();
       refresh();
     });
@@ -361,5 +372,7 @@ function start(sim, model, bin) {
   };
   restore(store.get("pgn"));
   requestAnimationFrame(frame);
+  shoot.read = read;
+  shoot.view = () => eye.open(photograph());
   return shoot;
 }

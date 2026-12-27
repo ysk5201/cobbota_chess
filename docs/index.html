@@ -48,14 +48,15 @@ progress{width:min(280px,70vw);height:8px;accent-color:#fff}
   <div aria-live="polite"><p id="turn">準備中</p><p id="doing"></p></div>
   <div class="row"><button id="new" class="main">新しい対局</button><button id="undo">待った</button></div>
   <dl><dt>ロボットが置いた駒</dt><dd id="count">0個</dd><dt>置いたずれ(平均)</dt><dd id="error">-</dd></dl>
-  <figure><canvas id="photo" width="1080" height="1080" role="img" aria-label="上カメラの画像。見つけた駒に輪郭と十字の印が付く"></canvas><figcaption><strong>上カメラ</strong> <span id="seen">ロボットの番になると撮影し、駒の位置を調べます。</span></figcaption></figure>
+  <figure><canvas id="photo" width="1080" height="1080" role="img" aria-label="上カメラの画像。見つけた駒に輪郭と十字の印が付く"></canvas><figcaption><strong>上カメラ</strong> <span id="read">あなたが指すと撮影し、どの手かを読み取ります。</span> <span id="seen"></span></figcaption></figure>
   <fieldset><legend>時間の進み方</legend><div class="row" id="speed"><button data-v="1">実速</button><button data-v="2">2倍</button><button data-v="5">5倍</button></div></fieldset>
   <fieldset><legend>見る位置</legend><div class="row" id="cam"><button data-v="seat">席</button><button data-v="side">横</button><button data-v="top">上</button></div></fieldset>
   <div><label for="level">ロボットの強さ</label><div class="row"><select id="level"><option value="easy">やさしい</option><option value="normal">ふつう</option></select></div></div>
   <ol id="moves" aria-label="棋譜"></ol>
   <details><summary>このシミュレーションについて</summary>
     <p>ロボットの動きと駒の接触は、物理エンジンMuJoCoがこの端末の中で計算しています。駒は指の摩擦だけで持ち上がります。</p>
-    <p>実機と違う点: 上カメラの画像は3Dの映像から作ったもので、レンズのゆがみは入れていません。どのマスに何があるかは指し手から判断します。あなたの駒とポーンの昇格は、物理を使わずに動かします。質量や摩擦は推定値です。</p>
+    <p>実機と違う点: 上カメラの画像は3Dの映像から作ったもので、レンズのゆがみは入れていません。あなたの駒とポーンの昇格は、物理を使わずに動かします。質量や摩擦は推定値です。</p>
+    <p>あなたが選んだ手は、ロボットには知らせません。ロボットは、指す前の局面と画像を比べて手を読み取ります。</p>
     <p>あなたの駒は、マスの中心から最大2 mmずらして置いています。ロボットは上カメラの画像から輪郭を探し、その位置を頼りにつかみます。</p>
     <p>指は、この盤のために設計した長い指です。グリッパ本体の形は簡略化しています。</p>
     <p>デンソーウェーブの公式ページではありません。<a href="LICENSES.txt">使用しているソフトとモデル</a></p>
